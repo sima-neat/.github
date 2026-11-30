@@ -99,6 +99,34 @@ Repo-local files are provided to Codex as context. Codex proposes labels and a
 public triage comment, but the shared runner script applies only labels present
 in `labels.allowed`.
 
+Repositories can opt into exclusive work categories using `labels.categories`.
+Use the proposal schema's `category` values and include them in `labels.allowed`.
+The initial issue-creation run can replace a category. Later runs preserve an
+existing category and can fill a missing one. Use `labels.managed` for flags the
+runner should remove when a later proposal omits them. The `needs-repro` flag
+marks reports awaiting reproduction details and blocks automatic Priority.
+
+Set `automation.apply_priority` to `true` and `priority_field_id` to the native
+issue field's numeric ID to enable priority assignment. The runner fills an
+empty field only on the first `issues.opened` run. Automatic High requires a bug
+with concrete evidence, high confidence and no pending human review. Maintainers
+assign Urgent in every category and High outside bug reports. Edits, reopens,
+reruns and manual dispatches can produce a comment recommendation. Dry runs
+report the proposed action.
+Runs for the same issue queue without replacing earlier runs, so an edit cannot
+cancel the only run allowed to assign Priority.
+
+The workflow's `priority_action` output is `high_assigned` after a verified High
+write or `urgent_recommended` for an evidenced initial Urgent recommendation
+when the field is below Urgent or empty. Labels and the comment are applied before
+Priority. Priority failures are logged and leave the output empty, as do dry runs.
+Callers may use this output for their own notifications. The shared workflow does
+not connect to Slack or receive a Slack token.
+
+To verify the workflow token, dispatch **Test Issue Triage** with
+`verify_priority` enabled. It creates a controlled issue, writes and reads back
+Priority, then closes the issue. Pull requests run the unit regressions.
+
 ## Extended Analysis
 
 Codex can request an extended-analysis pass by returning

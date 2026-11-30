@@ -21,7 +21,9 @@ on:
       - scripts/issue_triage.py
       - schemas/issue-triage-result.schema.json
       - tests/test_issue_triage.py
+      - tests/verify_issue_priority.py
       - .github/workflows/reusable-issue-triage.yml
+      - .github/workflows/test-issue-triage.yml
 
 permissions:
   contents: read

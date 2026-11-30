@@ -353,25 +353,38 @@ def find_existing_triage_comment(comments: list[Any]) -> dict[str, Any] | None:
     return None
 
 
-def priority_assignment(config: dict[str, Any], proposal: dict[str, Any], issue_number: int) -> dict[str, Any]:
+def is_initial_issue_creation(issue_number: int) -> bool:
+    if os.environ.get("GITHUB_EVENT_NAME") != "issues" or os.environ.get("GITHUB_RUN_ATTEMPT") != "1":
+        return False
+    event = read_json(Path(require_env("GITHUB_EVENT_PATH")))
+    return event.get("action") == "opened" and event.get("issue", {}).get("number") == issue_number
+
+
+def priority_assignment(
+    config: dict[str, Any], proposal: dict[str, Any], issue_number: int, categories: set[str] | None,
+) -> dict[str, Any]:
     value = proposal.get("priority", "")
     result = {"recommended": value, "assign": False, "action": "", "reason": "recommendation only"}
     automation = config.get("automation", {})
     if not isinstance(automation, dict) or not automation.get("apply_priority", False):
         return result
+    field_id = config.get("priority_field_id")
+    if isinstance(field_id, bool) or not isinstance(field_id, int) or field_id <= 0:
+        raise SystemExit("Priority assignment requires a positive priority_field_id")
     for field, limit in (("priority_reason", 500), ("priority_evidence", 1000)):
         value_text = proposal.get(field, "")
         if not isinstance(value_text, str) or len(value_text) > limit:
             raise SystemExit(f"Proposal field {field} must be a string of at most {limit} characters")
-    event = read_json(Path(require_env("GITHUB_EVENT_PATH")))
-    if (os.environ.get("GITHUB_EVENT_NAME") != "issues" or event.get("action") != "opened"
-            or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"
-            or event.get("issue", {}).get("number") != issue_number):
+    if not is_initial_issue_creation(issue_number):
         return result
     if value not in {"Urgent", "High", "Medium", "Low"}:
         return result
+    category = proposal.get("category")
+    if categories is not None and category not in categories:
+        result["reason"] = "category is outside the configured work categories"
+        return result
     if (not proposal.get("priority_reason", "").strip() or "needs-repro" in proposal.get("labels", [])
-            or proposal.get("category") == "unknown" or proposal.get("confidence") == "low"):
+            or category == "unknown" or proposal.get("confidence") == "low"):
         result["reason"] = "missing information"
         return result
     if value in {"Urgent", "High"} and (
@@ -380,36 +393,40 @@ def priority_assignment(config: dict[str, Any], proposal: dict[str, Any], issue_
         result["reason"] = "High and Urgent require concrete evidence and high confidence"
         return result
     if value == "Urgent":
-        result.update(action="urgent_recommended", reason="Urgent requires human assignment")
+        result.update(field_id=field_id, reason="Urgent requires human assignment")
         return result
-    if value == "High" and proposal.get("needs_human_review"):
-        result["reason"] = "High requires human review"
+    if value == "High" and (category != "bug" or proposal.get("needs_human_review")):
+        result["reason"] = "Automatic High requires an evidenced bug ready for assignment"
         return result
-    field_id = config.get("priority_field_id")
-    if isinstance(field_id, bool) or not isinstance(field_id, int) or field_id <= 0:
-        raise SystemExit("Priority assignment requires a positive priority_field_id")
     result.update(assign=True, field_id=field_id, reason="initial issue creation")
     return result
 
 
 def set_priority(repo: str, issue_number: int, token: str, decision: dict[str, Any], dry_run: bool) -> None:
-    if not decision["assign"]:
+    field_id = decision.get("field_id")
+    if field_id is None:
         return
     path = f"/repos/{repo}/issues/{issue_number}/issue-field-values"
     fields = api_request("GET", path, token, api_version="2026-03-10")
-    current = next((field for field in fields if field["issue_field_id"] == decision["field_id"]), None)
-    if current and current.get("value") is not None:
+    current = next((field for field in fields if field["issue_field_id"] == field_id), {})
+    if decision["recommended"] == "Urgent":
+        if (current.get("single_select_option") or {}).get("name") == "Urgent":
+            decision["reason"] = "Priority already Urgent"
+        else:
+            decision["action"] = "urgent_recommended"
+        return
+    if current.get("value") is not None:
         decision.update(assign=False, reason="Priority already assigned")
         return
     if dry_run:
         return
     api_request("POST", path, token, {
-        "issue_field_values": [{"field_id": decision["field_id"], "value": decision["recommended"]}],
+        "issue_field_values": [{"field_id": field_id, "value": decision["recommended"]}],
     }, api_version="2026-03-10")
     fields = api_request("GET", path, token, api_version="2026-03-10")
-    assigned = next((field for field in fields if field["issue_field_id"] == decision["field_id"]), {})
-    if assigned.get("single_select_option", {}).get("name") != decision["recommended"]:
-        raise SystemExit("Priority read-back did not match the requested value")
+    assigned = next((field for field in fields if field["issue_field_id"] == field_id), {})
+    if (assigned.get("single_select_option") or {}).get("name") != decision["recommended"]:
+        raise SystemExit("Priority write may have succeeded, but read-back did not confirm it")
     if decision["recommended"] == "High":
         decision["action"] = "high_assigned"
 
@@ -434,8 +451,13 @@ def apply_proposal(args: argparse.Namespace) -> None:
 
     labels_cfg = config.get("labels", {})
     allowed_labels = set()
+    categories = None
+    managed = set()
     if isinstance(labels_cfg, dict):
         allowed_labels = {label for label in labels_cfg.get("allowed", []) if isinstance(label, str)}
+        if labels_cfg.get("categories"):
+            categories = set(labels_cfg["categories"]) & allowed_labels
+        managed = set(labels_cfg.get("managed") or []) & allowed_labels
 
     labels = string_list(proposal.get("labels"), "labels")
     if allowed_labels:
@@ -445,18 +467,17 @@ def apply_proposal(args: argparse.Namespace) -> None:
         labels_to_apply = []
         disallowed = labels
     labels_to_remove = []
-    if apply_labels and isinstance(labels_cfg, dict) and labels_cfg.get("categories"):
-        categories = set(labels_cfg["categories"]) & allowed_labels
-        category = proposal.get("category")
+    if apply_labels and (categories or managed):
         current_issue = api_request("GET", f"/repos/{repo}/issues/{issue_number}", token)
         current_labels = {label["name"] for label in current_issue["labels"]}
-        managed = set(labels_cfg.get("managed", [])) & allowed_labels
-        labels_to_apply = [label for label in labels_to_apply if label not in categories]
-        if category in categories:
-            labels_to_apply.insert(0, category)
-            managed.update(categories)
+        if categories:
+            category = proposal.get("category")
+            managed.difference_update(categories)
+            labels_to_apply = [label for label in labels_to_apply if label not in categories]
+            if category in categories and (not (current_labels & categories) or is_initial_issue_creation(issue_number)):
+                labels_to_apply.insert(0, category)
+                managed.update(categories)
         labels_to_remove = sorted((current_labels & managed) - set(labels_to_apply))
-    priority = priority_assignment(config, proposal, issue_number)
     comment = proposal.get("public_comment") or proposal.get("comment") or ""
     if comment is None:
         comment = ""
@@ -465,12 +486,35 @@ def apply_proposal(args: argparse.Namespace) -> None:
     priority_note = ""
     if automation.get("apply_priority") and proposal.get("priority") and proposal.get("priority_reason"):
         priority_note = f"\n\nPriority recommendation is {proposal['priority']}. {proposal['priority_reason']}"
-        priority_note = priority_note[: max_comment_chars - 20]
+        priority_note = priority_note[: max_comment_chars // 3]
     comment_limit = max_comment_chars - len(priority_note)
     if len(comment) > comment_limit:
         comment = comment[: comment_limit - 20].rstrip() + "\n\n[truncated]"
     comment += priority_note
-    set_priority(repo, issue_number, token, priority, dry_run)
+
+    if not dry_run:
+        if apply_labels and labels_to_apply:
+            api_request("POST", f"/repos/{owner}/{name}/issues/{issue_number}/labels", token, {"labels": labels_to_apply})
+        for label in labels_to_remove:
+            encoded = urllib.parse.quote(label, safe="")
+            api_request("DELETE", f"/repos/{repo}/issues/{issue_number}/labels/{encoded}", token)
+
+        if post_comment and comment:
+            body = format_triage_comment(comment)
+            comments = api_paginated(f"/repos/{owner}/{name}/issues/{issue_number}/comments", token)
+            existing = find_existing_triage_comment(comments)
+            if existing:
+                api_request("PATCH", f"/repos/{owner}/{name}/issues/comments/{existing['id']}", token, {"body": body})
+            else:
+                api_request("POST", f"/repos/{owner}/{name}/issues/{issue_number}/comments", token, {"body": body})
+
+    try:
+        priority = priority_assignment(config, proposal, issue_number, categories)
+        set_priority(repo, issue_number, token, priority, dry_run)
+    except (SystemExit, urllib.error.URLError, TimeoutError) as exc:
+        print(f"Warning: Priority could not be confirmed. {exc}", file=sys.stderr)
+        priority = {"recommended": proposal.get("priority", ""), "assign": False, "action": "",
+                    "reason": "Priority step failed"}
 
     summary = {
         "dry_run": dry_run,
@@ -487,21 +531,6 @@ def apply_proposal(args: argparse.Namespace) -> None:
 
     if dry_run:
         return
-
-    if apply_labels and labels_to_apply:
-        api_request("POST", f"/repos/{owner}/{name}/issues/{issue_number}/labels", token, {"labels": labels_to_apply})
-    for label in labels_to_remove:
-        encoded = urllib.parse.quote(label, safe="")
-        api_request("DELETE", f"/repos/{repo}/issues/{issue_number}/labels/{encoded}", token)
-
-    if post_comment and comment:
-        body = format_triage_comment(comment)
-        comments = api_paginated(f"/repos/{owner}/{name}/issues/{issue_number}/comments", token)
-        existing = find_existing_triage_comment(comments)
-        if existing:
-            api_request("PATCH", f"/repos/{owner}/{name}/issues/comments/{existing['id']}", token, {"body": body})
-        else:
-            api_request("POST", f"/repos/{owner}/{name}/issues/{issue_number}/comments", token, {"body": body})
 
     github_output = os.environ.get("GITHUB_OUTPUT")
     if github_output:

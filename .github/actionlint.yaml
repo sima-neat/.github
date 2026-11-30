@@ -9,3 +9,5 @@ paths:
     ignore:
       # GitHub supports queue; actionlint does not yet: https://github.com/rhysd/actionlint/issues/657
       - '^unexpected key "queue" for "concurrency" section\.'
+      # Workflow identity context support is tracked in https://github.com/rhysd/actionlint/issues/757.
+      - '^property "workflow_sha" is not defined in object type'

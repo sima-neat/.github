@@ -1,4 +1,5 @@
 import argparse
+import io
 import json
 import os
 import tempfile
@@ -91,6 +92,22 @@ class IssueTriageTest(unittest.TestCase):
         self.assertEqual(self.labels, {'bug', 'outside-managed-labels'})
         self.assertIn(self.proposal['priority_reason'], self.comments[-1]['body'])
 
+    def test_edits_preserve_existing_category_and_clear_needs_repro(self):
+        self.event_path.write_text(json.dumps({'action': 'edited', 'issue': {'number': 1}}))
+        self.apply()
+        self.assertEqual(self.labels, {'feature', 'outside-managed-labels'})
+
+    def test_edits_can_fill_missing_category(self):
+        self.event_path.write_text(json.dumps({'action': 'edited', 'issue': {'number': 1}}))
+        self.labels.remove('feature')
+        self.apply()
+        self.assertEqual(self.labels, {'bug', 'outside-managed-labels'})
+
+    def test_managed_labels_work_without_categories(self):
+        self.config['labels'].pop('categories')
+        self.apply()
+        self.assertEqual(self.labels, {'bug', 'feature', 'outside-managed-labels'})
+
     def test_existing_priority_preserved(self):
         self.fields = [{'issue_field_id': 42, 'value': 9, 'single_select_option': {'name': 'High'}}]
         self.apply()
@@ -135,11 +152,11 @@ class IssueTriageTest(unittest.TestCase):
         self.assertTrue(any(method == 'PATCH' and '/issues/comments/' in path
                             for method, path, _ in self.calls))
 
-    def test_high_is_available_in_all_categories_with_evidence(self):
-        cases = [('feature', 'High', 'Delivery requires the requested capability; no workaround exists.', 'high', False, True),
-                 ('enhancement', 'High', 'The current limit blocks the supplied production workflow.', 'high', False, True),
-                 ('documentation', 'High', 'The published install commands fail in a clean SDK.', 'high', False, True),
-                 ('ci', 'High', 'Every release job fails at the same required step.', 'high', False, True),
+    def test_automatic_high_requires_an_evidenced_bug(self):
+        cases = [('feature', 'High', 'Delivery requires the requested capability; no workaround exists.', 'high', False, False),
+                 ('enhancement', 'High', 'The current limit blocks the supplied production workflow.', 'high', False, False),
+                 ('documentation', 'High', 'The published install commands fail in a clean SDK.', 'high', False, False),
+                 ('ci', 'High', 'Every release job fails at the same required step.', 'high', False, False),
                  ('bug', 'High', '', 'high', False, False),
                  ('bug', 'High', 'A release blocker is claimed.', 'low', True, False),
                  ('bug', 'High', 'The supplied command loses every frame.', 'high', True, False),
@@ -176,6 +193,15 @@ class IssueTriageTest(unittest.TestCase):
                 self.assertEqual(self.priority_writes(), [])
                 self.assertEqual(self.output_path.read_text(), 'priority_action=\n')
 
+    def test_urgent_alert_only_when_current_priority_is_below_urgent(self):
+        self.proposal.update(priority='Urgent', needs_human_review=True, priority_evidence='The release cannot boot.')
+        for current, action in [('Urgent', ''), ('Medium', 'urgent_recommended')]:
+            with self.subTest(current=current):
+                self.fields = [{'issue_field_id': 42, 'value': 9, 'single_select_option': {'name': current}}]
+                self.apply()
+                self.assertEqual(self.priority_writes(), [])
+                self.assertEqual(self.output_path.read_text(), f'priority_action={action}\n')
+
     def test_existing_priority_does_not_report_high_assignment(self):
         self.fields = [{'issue_field_id': 42, 'value': 9, 'single_select_option': {'name': 'Medium'}}]
         self.proposal.update(priority='High', priority_evidence='The supplied command always fails.')
@@ -183,13 +209,62 @@ class IssueTriageTest(unittest.TestCase):
         self.assertEqual(self.priority_writes(), [])
         self.assertEqual(self.output_path.read_text(), 'priority_action=\n')
 
-    def test_failed_priority_readback_does_not_report_high_assignment(self):
+    def test_failed_priority_readback_preserves_triage_and_omits_alert(self):
         self.proposal.update(priority='High', priority_evidence='The supplied command always fails.')
-        with patch.object(triage, 'api_request', return_value=[]):
-            self.config['automation']['apply_labels'] = False
-            with self.assertRaisesRegex(SystemExit, 'Priority read-back'):
+
+        def request(method, path, token, payload=None, **kwargs):
+            if method == 'GET' and path.endswith('/issue-field-values'):
+                return []
+            return self.request(method, path, token, payload, **kwargs)
+
+        with patch.object(triage, 'api_request', side_effect=request), patch('sys.stderr', new_callable=io.StringIO) as stderr:
+            self.apply()
+        self.assertEqual(len(self.priority_writes()), 1)
+        self.assertIn('read-back did not confirm', stderr.getvalue())
+        self.assertIn('bug', self.labels)
+        self.assertTrue(self.comments)
+        self.assertEqual(self.output_path.read_text(), 'priority_action=\n')
+
+    def test_priority_api_failure_preserves_triage(self):
+        def request(method, path, token, payload=None, **kwargs):
+            if path.endswith('/issue-field-values'):
+                raise SystemExit('Priority API HTTP 403')
+            return self.request(method, path, token, payload, **kwargs)
+
+        with patch.object(triage, 'api_request', side_effect=request), patch('sys.stderr', new_callable=io.StringIO) as stderr:
+            self.apply()
+        self.assertIn('HTTP 403', stderr.getvalue())
+        self.assertIn('bug', self.labels)
+        self.assertTrue(self.comments)
+        self.assertEqual(self.output_path.read_text(), 'priority_action=\n')
+
+    def test_label_failure_precedes_priority_assignment(self):
+        self.proposal.update(priority='High', priority_evidence='The supplied command always fails.')
+
+        def request(method, path, token, payload=None, **kwargs):
+            if method == 'POST' and path.endswith('/labels'):
+                raise SystemExit('Label API HTTP 422')
+            return self.request(method, path, token, payload, **kwargs)
+
+        with patch.object(triage, 'api_request', side_effect=request):
+            with self.assertRaisesRegex(SystemExit, 'HTTP 422'):
                 self.apply()
-        self.assertFalse(self.output_path.exists())
+        self.assertEqual(self.priority_writes(), [])
+
+    def test_missing_priority_field_id_warns_on_edits(self):
+        self.config.pop('priority_field_id')
+        self.event_path.write_text(json.dumps({'action': 'edited', 'issue': {'number': 1}}))
+        with patch('sys.stderr', new_callable=io.StringIO) as stderr:
+            self.apply()
+        self.assertIn('positive priority_field_id', stderr.getvalue())
+        self.assertTrue(self.comments)
+        self.assertEqual(self.output_path.read_text(), 'priority_action=\n')
+
+    def test_priority_requires_a_configured_category(self):
+        self.proposal.update(category='question', labels=[])
+        self.apply()
+        self.assertEqual(self.priority_writes(), [])
+        self.assertEqual(self.output_path.read_text(), 'priority_action=\n')
 
     def test_missing_information_leaves_priority_empty(self):
         self.proposal['labels'].append('needs-repro')
@@ -216,6 +291,7 @@ class IssueTriageTest(unittest.TestCase):
             self.proposal.pop(field)
         self.config['automation']['apply_priority'] = False
         self.config['labels'].pop('categories')
+        self.config['labels'].pop('managed')
         self.apply()
         self.assertIn('feature', self.labels)
         self.assertIn('needs-repro', self.labels)
@@ -243,6 +319,7 @@ class IssueTriageTest(unittest.TestCase):
         self.apply()
         comment = self.comments[-1]['body'].split('\n', 1)[1]
         self.assertLessEqual(len(comment), 400)
+        self.assertIn('Report details.', comment)
         self.assertIn('Priority recommendation is Medium', comment)
 
     def test_invalid_comment_does_not_write_priority(self):

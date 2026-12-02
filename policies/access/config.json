@@ -63,7 +63,8 @@
         "kerrigan": "maintain",
         "llima-transformers": "maintain",
         "code": "maintain",
-        "blogs": "write"
+        "blogs": "write",
+        "ui": "write"
       }
     },
     "devops": {
@@ -281,6 +282,15 @@
       "org_roles": [],
       "repos": {
         "vulcan": "admin"
+      }
+    },
+    "owners-ui": {
+      "name": "owners-ui",
+      "description": "Code owners for ui",
+      "privacy": "closed",
+      "org_roles": [],
+      "repos": {
+        "ui": "admin"
       }
     }
   },

@@ -113,6 +113,10 @@ The `model-tools-dev` team has write access to `model-tools`. The
 The `dev` and `owners-code` teams have maintain access to `code`.
 The `owners-code` team owns the repository's files in CODEOWNERS.
 
+The private `ui` repository grants `dev` write access and `owners-ui` admin
+access. The `owners-ui` team owns all files through `@sima-neat/owners-ui` in
+CODEOWNERS. Team membership is managed in GitHub rather than by this policy.
+
 The `cloud` team has maintain access to `vulcan`, `arthas`, and `kerrigan`.
 
 The `owners-vulcan` team has **admin** access to `vulcan` only, with no

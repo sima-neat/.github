@@ -10,7 +10,18 @@ existing `palette-org-admin` App and `org-policy` environment configuration:
 (secret). It creates a short-lived installation token, records the App identity,
 and passes the token only to the sync step through `GH_TOKEN`. There is no
 legacy personal-token or workflow-token fallback. PR validation receives no App
-credentials; checkout uses the ordinary read-only workflow token.
+credentials; checkout uses the ordinary read-only workflow token. This describes
+the workflow's event checks; those checks alone do not prevent a modified
+workflow on another branch from requesting environment credentials.
+
+The `.github` repository's `org-policy` environment must allow deployments only
+from the `main` **branch**, using selected deployment branches and tags with a
+single branch rule named `main` and no tag rules. This environment setting is
+the credential boundary for the App key and the legacy `ORG_ADMIN_TOKEN` still
+used by other workflows. It is configured separately in GitHub Settings;
+`policies/repo-environments` manages only `PyPi` and `CloudFlare-R2`, so its sync
+does not overwrite this restriction. Keep the restriction in place for manual
+verification as well as policy application.
 
 The App installation must approve these permissions:
 
@@ -29,7 +40,8 @@ No change to App keys or team membership is required.
 For an authorized local run, export a short-lived App installation token as
 `GH_TOKEN` without logging it. A local CLI personal-token scope failure does not
 establish that the App is blocked. Verify the App-authenticated endpoint instead.
-Manual workflow dispatch defaults to `mode=verify`: it mints the App token,
+Dispatch the workflow from `main`. Manual workflow dispatch defaults to
+`mode=verify`: it mints the App token,
 resolves configured teams and lists all organization-ruleset pages without
 writes. This checks App access without applying the unqualified Linux policy.
 `mode=apply` explicitly runs the sync after that check; push/scheduled runs

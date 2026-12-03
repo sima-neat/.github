@@ -79,6 +79,23 @@ inputs:
 runs:
   using: composite
   steps:
+      - name: Validate local publication directory
+        shell: bash
+        env:
+          INPUT_LOCAL_PATH: ${{ inputs.local_path }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          raw = os.environ.get("INPUT_LOCAL_PATH", "")
+          if not raw.strip():
+              raise SystemExit("local_path must be a nonempty directory path.")
+          if not Path(raw).is_dir():
+              raise SystemExit("local_path must name an existing directory.")
+          PY
+
       - name: Resolve Vulcan config location
         id: config-location
         shell: bash

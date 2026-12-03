@@ -11,7 +11,9 @@ Use a trusted push job with the registered GitHub environment. It needs
 `contents: read` and `id-token: write`; existing repository/environment Vulcan
 variables and OIDC roles apply. It does not use the EC2 instance profile to widen
 publication access. Prepare a directory containing only public release files;
-symlinks are rejected. Sign and qualify the files before invoking the action.
+symlinks are rejected. A missing, empty, or whitespace-only `local_path`, a missing
+directory, or a file path fails before AWS credentials are configured. Sign and
+qualify the files before invoking the action.
 
 ```yaml
 permissions:

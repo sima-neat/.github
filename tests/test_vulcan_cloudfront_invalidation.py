@@ -312,3 +312,43 @@ def test_direct_publisher_supplies_its_own_github_token():
     # The transport wrapper supplied this at job scope. Direct callers do not.
     assert publish['env']['GH_TOKEN'] == '${{ github.token }}'
     assert 'fetch_branches(github_repo, os.environ["GH_TOKEN"])' in publish['run']
+
+
+@pytest.mark.parametrize('value', [None, '', ' ', '\t\r\n'])
+def test_empty_local_path_fails_before_credentials_or_publication(tmp_path, value):
+    import yaml
+
+    steps = yaml.safe_load(workflow())['runs']['steps']
+    validate = steps[0]
+    assert validate['name'] == 'Validate local publication directory'
+    assert 'if' not in validate
+    assert validate['env']['INPUT_LOCAL_PATH'] == '${{ inputs.local_path }}'
+    # A populated workspace must never be used as the fallback release directory.
+    (tmp_path / 'workspace-only.txt').write_text('not a staged release file')
+    env = dict(os.environ)
+    env.pop('INPUT_LOCAL_PATH', None)
+    if value is not None:
+        env['INPUT_LOCAL_PATH'] = value
+    result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', validate['run']],
+                            cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert 'local_path must be a nonempty directory path' in result.stderr
+
+
+@pytest.mark.parametrize('kind', ['missing', 'file', 'directory'])
+def test_publication_directory_must_exist_and_be_a_directory(tmp_path, kind):
+    import yaml
+
+    validate = yaml.safe_load(workflow())['runs']['steps'][0]
+    # Preserve legitimate path spaces; only whitespace-only inputs are rejected.
+    path = tmp_path / 'public release files'
+    if kind == 'file':
+        path.write_text('not a directory')
+    elif kind == 'directory':
+        path.mkdir()
+    result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', validate['run']],
+                            cwd=tmp_path, env=dict(os.environ, INPUT_LOCAL_PATH=str(path)),
+                            capture_output=True, text=True)
+    assert (result.returncode == 0) == (kind == 'directory')
+    if kind != 'directory':
+        assert 'local_path must name an existing directory' in result.stderr

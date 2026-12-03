@@ -91,13 +91,13 @@ runs:
           INPUT_ARTIFACT_BASE_URL: ${{ inputs.artifact_base_url }}
           INPUT_CONFIG_S3_URI: ${{ inputs.config_s3_uri }}
           INPUT_CONFIG_READER_ROLE_ARN: ${{ inputs.config_reader_role_arn }}
-          VAR_BUCKET: ${{ vars.VULCAN_ARTIFACT_BUCKET }}
-          VAR_ROLE_TO_ASSUME: ${{ vars.VULCAN_ARTIFACT_PUBLISHER_ROLE_ARN }}
-          VAR_SSE_KMS_KEY_ID: ${{ vars.VULCAN_ARTIFACT_KMS_KEY_ID }}
-          VAR_CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.VULCAN_ARTIFACT_CLOUDFRONT_DISTRIBUTION_ID }}
-          VAR_ARTIFACT_BASE_URL: ${{ vars.VULCAN_ARTIFACT_BASE_URL }}
-          VAR_CONFIG_S3_URI: ${{ vars.VULCAN_CONFIG_S3_URI }}
-          VAR_CONFIG_READER_ROLE_ARN: ${{ vars.VULCAN_CONFIG_READER_ROLE_ARN }}
+          VAR_BUCKET: ${{ env.VULCAN_ARTIFACT_BUCKET }}
+          VAR_ROLE_TO_ASSUME: ${{ env.VULCAN_ARTIFACT_PUBLISHER_ROLE_ARN }}
+          VAR_SSE_KMS_KEY_ID: ${{ env.VULCAN_ARTIFACT_KMS_KEY_ID }}
+          VAR_CLOUDFRONT_DISTRIBUTION_ID: ${{ env.VULCAN_ARTIFACT_CLOUDFRONT_DISTRIBUTION_ID }}
+          VAR_ARTIFACT_BASE_URL: ${{ env.VULCAN_ARTIFACT_BASE_URL }}
+          VAR_CONFIG_S3_URI: ${{ env.VULCAN_CONFIG_S3_URI }}
+          VAR_CONFIG_READER_ROLE_ARN: ${{ env.VULCAN_CONFIG_READER_ROLE_ARN }}
           SOURCE_REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -107,17 +107,17 @@ runs:
             dev)
               config_env="dev"
               default_config_s3_uri="s3://sima-neat-vulcan-config-dev/_vulcan/github-actions/environment.json"
-              default_reader_role_arn="arn:aws:iam::${{ vars.VULCAN_DEV_AWS_ACCOUNT_ID }}:role/NeatDevVulcanConfigReaderRole"
+              default_reader_role_arn="arn:aws:iam::${{ env.VULCAN_DEV_AWS_ACCOUNT_ID }}:role/NeatDevVulcanConfigReaderRole"
               ;;
             stg|staging)
               config_env="stg"
               default_config_s3_uri="s3://sima-neat-vulcan-config-staging/_vulcan/github-actions/environment.json"
-              default_reader_role_arn="arn:aws:iam::${{ vars.VULCAN_STAGING_AWS_ACCOUNT_ID }}:role/NeatStagingVulcanConfigReaderRole"
+              default_reader_role_arn="arn:aws:iam::${{ env.VULCAN_STAGING_AWS_ACCOUNT_ID }}:role/NeatStagingVulcanConfigReaderRole"
               ;;
             prod|production)
               config_env="prod"
               default_config_s3_uri="s3://sima-neat-vulcan-config-production/_vulcan/github-actions/environment.json"
-              default_reader_role_arn="arn:aws:iam::${{ vars.VULCAN_PRODUCTION_AWS_ACCOUNT_ID }}:role/NeatProductionVulcanConfigReaderRole"
+              default_reader_role_arn="arn:aws:iam::${{ env.VULCAN_PRODUCTION_AWS_ACCOUNT_ID }}:role/NeatProductionVulcanConfigReaderRole"
               ;;
             *)
               echo "Unsupported Vulcan environment: ${env_name}" >&2

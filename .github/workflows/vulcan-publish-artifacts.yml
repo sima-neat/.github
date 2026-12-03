@@ -148,7 +148,7 @@ jobs:
 
       - name: Publish local artifacts to Vulcan
         # Update this pin explicitly when changing the shared publisher implementation.
-        uses: sima-neat/.github/actions/vulcan-publish-artifacts@160fcae35c4f53e4ac1f5432bbbe837e9d388e57
+        uses: sima-neat/.github/actions/vulcan-publish-artifacts@5f3630ae8572228f0631b77afec25e0cc9d058d1
         # Composite actions cannot read vars; forward the selected environment.
         env:
           VULCAN_ARTIFACT_BUCKET: ${{ vars.VULCAN_ARTIFACT_BUCKET }}

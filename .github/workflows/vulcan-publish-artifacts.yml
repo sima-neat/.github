@@ -147,7 +147,8 @@ jobs:
           merge-multiple: ${{ inputs.merge_multiple }}
 
       - name: Publish local artifacts to Vulcan
-        uses: sima-neat/.github/actions/vulcan-publish-artifacts@main
+        # Update this pin explicitly when changing the shared publisher implementation.
+        uses: sima-neat/.github/actions/vulcan-publish-artifacts@160fcae35c4f53e4ac1f5432bbbe837e9d388e57
         # Composite actions cannot read vars; forward the selected environment.
         env:
           VULCAN_ARTIFACT_BUCKET: ${{ vars.VULCAN_ARTIFACT_BUCKET }}

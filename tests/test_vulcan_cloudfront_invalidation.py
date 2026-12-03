@@ -291,7 +291,12 @@ def test_local_publisher_and_transport_wrapper_share_one_implementation():
     assert all(isinstance(v.get('required', False), bool) for v in action['inputs'].values())
     assert not any('artifact@' in step.get('uses', '') for step in action['runs']['steps'])
     wrapper = (ROOT / '.github/workflows/vulcan-publish-artifacts.yml').read_text()
-    assert 'uses: sima-neat/.github/actions/vulcan-publish-artifacts@main' in wrapper
+    publisher_steps = [step for step in yaml.safe_load(wrapper)['jobs']['publish']['steps']
+                       if step.get('uses', '').startswith(
+                           'sima-neat/.github/actions/vulcan-publish-artifacts@')]
+    assert len(publisher_steps) == 1
+    assert re.fullmatch(r'sima-neat/\.github/actions/vulcan-publish-artifacts@[0-9a-f]{40}',
+                        publisher_steps[0]['uses'])
     assert 'local_path: ${{ inputs.download_path }}' in wrapper
     assert 'actions/download-artifact@' in wrapper
     assert 'Delete temporary GitHub artifacts' in wrapper

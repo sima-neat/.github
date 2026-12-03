@@ -753,4 +753,3 @@ runs:
           print(f"published_prefix=s3://{bucket}/{prefix}/")
           print(f"branches_index=s3://{bucket}/{artifact_namespace}/branches.json")
           PY
-

@@ -6,7 +6,10 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 
 
 def workflow(name: str) -> str:
-    return (WORKFLOWS / name).read_text(encoding="utf-8")
+    content = (WORKFLOWS / name).read_text(encoding="utf-8")
+    if name == "vulcan-publish-artifacts.yml":
+        content += (ROOT / "actions/vulcan-publish-artifacts/action.yml").read_text(encoding="utf-8")
+    return content
 
 
 def test_config_resolver_prefers_repository_role_over_owner_role() -> None:

@@ -15,7 +15,7 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW_PATH = ROOT / ".github" / "workflows" / "vulcan-publish-artifacts.yml"
+WORKFLOW_PATH = ROOT / "actions" / "vulcan-publish-artifacts" / "action.yml"
 
 
 def workflow() -> str:
@@ -259,3 +259,40 @@ def test_package_readiness_uses_bounded_range_get(monkeypatch, status, content_r
     ) is expected
     assert all(request.get_header('Range') == 'bytes=0-0' for request in requests)
     assert reads and all(size == 1 for size in reads)
+
+
+def test_local_publication_reads_the_prepared_directory_only(tmp_path):
+    helpers = publisher_helpers()
+    folder = tmp_path / 'public'
+    folder.mkdir()
+    (folder / 'metadata-img.json').write_text('{}')
+    (folder / 'image.img.gz').write_bytes(b'compressed image')
+    paths = helpers['local_artifact_files'](folder, '**/*')
+    assert {p.name for p in paths} == {'metadata-img.json', 'image.img.gz'}
+    assert all(p.parent == folder for p in paths)
+
+
+def test_local_publication_rejects_symlinks_before_upload(tmp_path):
+    helpers = publisher_helpers()
+    folder = tmp_path / 'public'
+    folder.mkdir()
+    private = tmp_path / 'private.key'
+    private.write_text('private')
+    (folder / 'image.img.gz').symlink_to(private)
+    with pytest.raises(SystemExit, match='without symlinks'):
+        helpers['local_artifact_files'](folder, '**/*')
+
+
+def test_local_publisher_and_transport_wrapper_share_one_implementation():
+    import yaml
+    action = yaml.safe_load(workflow())
+    assert action['runs']['using'] == 'composite'
+    assert action['inputs']['local_path']['required'] is True
+    assert all(isinstance(v.get('required', False), bool) for v in action['inputs'].values())
+    assert not any('artifact@' in step.get('uses', '') for step in action['runs']['steps'])
+    wrapper = (ROOT / '.github/workflows/vulcan-publish-artifacts.yml').read_text()
+    assert 'uses: sima-neat/.github/actions/vulcan-publish-artifacts@main' in wrapper
+    assert 'local_path: ${{ inputs.download_path }}' in wrapper
+    assert 'actions/download-artifact@' in wrapper
+    assert 'Delete temporary GitHub artifacts' in wrapper
+    assert 'def clean_path_part' not in wrapper

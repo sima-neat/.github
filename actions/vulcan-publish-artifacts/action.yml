@@ -326,6 +326,7 @@ runs:
       - name: Publish artifacts and branch index
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           ARTIFACT_FOLDER_INPUT: ${{ inputs.artifact_folder }}
           SOURCE_BRANCH_INPUT: ${{ inputs.source_branch }}
           SOURCE_COMMIT_INPUT: ${{ inputs.source_commit }}

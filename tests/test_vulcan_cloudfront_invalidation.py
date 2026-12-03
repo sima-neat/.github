@@ -296,3 +296,14 @@ def test_local_publisher_and_transport_wrapper_share_one_implementation():
     assert 'actions/download-artifact@' in wrapper
     assert 'Delete temporary GitHub artifacts' in wrapper
     assert 'def clean_path_part' not in wrapper
+
+
+def test_direct_publisher_supplies_its_own_github_token():
+    import yaml
+
+    action = yaml.safe_load(workflow())
+    publish = next(step for step in action['runs']['steps']
+                   if step['name'] == 'Publish artifacts and branch index')
+    # The transport wrapper supplied this at job scope. Direct callers do not.
+    assert publish['env']['GH_TOKEN'] == '${{ github.token }}'
+    assert 'fetch_branches(github_repo, os.environ["GH_TOKEN"])' in publish['run']

@@ -6,7 +6,10 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 
 
 def workflow(name: str) -> str:
-    return (WORKFLOWS / name).read_text(encoding="utf-8")
+    content = (WORKFLOWS / name).read_text(encoding="utf-8")
+    if name == "vulcan-publish-artifacts.yml":
+        content += (ROOT / "actions/vulcan-publish-artifacts/action.yml").read_text(encoding="utf-8")
+    return content
 
 
 def test_config_resolver_prefers_repository_role_over_owner_role() -> None:
@@ -44,3 +47,20 @@ def test_publish_workflows_allow_only_registered_namespace_aliases() -> None:
         assert "'$aliases | index($requested) != null'" in content
         assert "is not registered to '${SOURCE_REPOSITORY}'" in content
         assert 'artifact_namespace="${INPUT_ARTIFACT_NAMESPACE}"' in content
+
+
+def test_composite_uses_supported_context_and_wrapper_forwards_variables() -> None:
+    import re
+    import yaml
+
+    action_text = (ROOT / "actions/vulcan-publish-artifacts/action.yml").read_text()
+    assert not re.search(r"\$\{\{\s*vars\.", action_text)
+    action = yaml.safe_load(action_text)
+    wrapper = yaml.safe_load((WORKFLOWS / "vulcan-publish-artifacts.yml").read_text())
+    publish = next(step for step in wrapper["jobs"]["publish"]["steps"]
+                   if step.get("name") == "Publish local artifacts to Vulcan")
+    referenced = set(re.findall(r"\$\{\{ env\.(VULCAN_\w+) \}\}", action_text))
+    assert len(referenced) == 10
+    for variable in referenced:
+        assert publish["env"][variable] == "${{ vars." + variable + " }}"
+    assert action["runs"]["using"] == "composite"

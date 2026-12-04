@@ -15,7 +15,7 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW_PATH = ROOT / ".github" / "workflows" / "vulcan-publish-artifacts.yml"
+WORKFLOW_PATH = ROOT / "actions" / "vulcan-publish-artifacts" / "action.yml"
 
 
 def workflow() -> str:
@@ -259,3 +259,96 @@ def test_package_readiness_uses_bounded_range_get(monkeypatch, status, content_r
     ) is expected
     assert all(request.get_header('Range') == 'bytes=0-0' for request in requests)
     assert reads and all(size == 1 for size in reads)
+
+
+def test_local_publication_reads_the_prepared_directory_only(tmp_path):
+    helpers = publisher_helpers()
+    folder = tmp_path / 'public'
+    folder.mkdir()
+    (folder / 'metadata-img.json').write_text('{}')
+    (folder / 'image.img.gz').write_bytes(b'compressed image')
+    paths = helpers['local_artifact_files'](folder, '**/*')
+    assert {p.name for p in paths} == {'metadata-img.json', 'image.img.gz'}
+    assert all(p.parent == folder for p in paths)
+
+
+def test_local_publication_rejects_symlinks_before_upload(tmp_path):
+    helpers = publisher_helpers()
+    folder = tmp_path / 'public'
+    folder.mkdir()
+    private = tmp_path / 'private.key'
+    private.write_text('private')
+    (folder / 'image.img.gz').symlink_to(private)
+    with pytest.raises(SystemExit, match='without symlinks'):
+        helpers['local_artifact_files'](folder, '**/*')
+
+
+def test_local_publisher_and_transport_wrapper_share_one_implementation():
+    import yaml
+    action = yaml.safe_load(workflow())
+    assert action['runs']['using'] == 'composite'
+    assert action['inputs']['local_path']['required'] is True
+    assert all(isinstance(v.get('required', False), bool) for v in action['inputs'].values())
+    assert not any('artifact@' in step.get('uses', '') for step in action['runs']['steps'])
+    wrapper = (ROOT / '.github/workflows/vulcan-publish-artifacts.yml').read_text()
+    publisher_steps = [step for step in yaml.safe_load(wrapper)['jobs']['publish']['steps']
+                       if step.get('uses', '').startswith(
+                           'sima-neat/.github/actions/vulcan-publish-artifacts@')]
+    assert len(publisher_steps) == 1
+    assert re.fullmatch(r'sima-neat/\.github/actions/vulcan-publish-artifacts@[0-9a-f]{40}',
+                        publisher_steps[0]['uses'])
+    assert 'local_path: ${{ inputs.download_path }}' in wrapper
+    assert 'actions/download-artifact@' in wrapper
+    assert 'Delete temporary GitHub artifacts' in wrapper
+    assert 'def clean_path_part' not in wrapper
+
+
+def test_direct_publisher_supplies_its_own_github_token():
+    import yaml
+
+    action = yaml.safe_load(workflow())
+    publish = next(step for step in action['runs']['steps']
+                   if step['name'] == 'Publish artifacts and branch index')
+    # The transport wrapper supplied this at job scope. Direct callers do not.
+    assert publish['env']['GH_TOKEN'] == '${{ github.token }}'
+    assert 'fetch_branches(github_repo, os.environ["GH_TOKEN"])' in publish['run']
+
+
+@pytest.mark.parametrize('value', [None, '', ' ', '\t\r\n'])
+def test_empty_local_path_fails_before_credentials_or_publication(tmp_path, value):
+    import yaml
+
+    steps = yaml.safe_load(workflow())['runs']['steps']
+    validate = steps[0]
+    assert validate['name'] == 'Validate local publication directory'
+    assert 'if' not in validate
+    assert validate['env']['INPUT_LOCAL_PATH'] == '${{ inputs.local_path }}'
+    # A populated workspace must never be used as the fallback release directory.
+    (tmp_path / 'workspace-only.txt').write_text('not a staged release file')
+    env = dict(os.environ)
+    env.pop('INPUT_LOCAL_PATH', None)
+    if value is not None:
+        env['INPUT_LOCAL_PATH'] = value
+    result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', validate['run']],
+                            cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert 'local_path must be a nonempty directory path' in result.stderr
+
+
+@pytest.mark.parametrize('kind', ['missing', 'file', 'directory'])
+def test_publication_directory_must_exist_and_be_a_directory(tmp_path, kind):
+    import yaml
+
+    validate = yaml.safe_load(workflow())['runs']['steps'][0]
+    # Preserve legitimate path spaces; only whitespace-only inputs are rejected.
+    path = tmp_path / 'public release files'
+    if kind == 'file':
+        path.write_text('not a directory')
+    elif kind == 'directory':
+        path.mkdir()
+    result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', validate['run']],
+                            cwd=tmp_path, env=dict(os.environ, INPUT_LOCAL_PATH=str(path)),
+                            capture_output=True, text=True)
+    assert (result.returncode == 0) == (kind == 'directory')
+    if kind != 'directory':
+        assert 'local_path must name an existing directory' in result.stderr

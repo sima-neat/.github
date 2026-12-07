@@ -510,3 +510,21 @@ Prior Codex CLI qualification does not qualify the new API credential or model
 access. Validate a live dry run with the caller's API credential before rollout.
 Labels can select the same physical bridge for multiple matrix entries; a
 successful check qualifies only the runner and credential actually exercised.
+
+### Per-job purchase option
+
+`vulcan-build.yml` accepts `market: spot` or `market: on-demand`, independently
+of `capacity`. Omitting `market` preserves the Vulcan scaler profile default.
+For example:
+
+```yaml
+with:
+  runner_profile: sdk
+  capacity: expensive
+  market: on-demand
+```
+
+On-Demand overrides require a Terraform-managed repository/branch market grant
+in Vulcan as well as the existing capacity and cache permissions. Deploy the
+scaler changes and policy before adding the input to callers. Instances remain
+ephemeral with the existing concurrency and cleanup behavior.

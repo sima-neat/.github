@@ -56,8 +56,8 @@ After rule insights show the expected impact, change `enforcement` to `active`.
 
 The current merge method policy is:
 
-- `develop`: squash merge only, except in `linux`, which also allows
-  merge commits and rebase
+- `develop`: squash merge only, except in `linux`, `u-boot`, `optee_os` and
+  `arm-trusted-firmware`, which also allow merge commits and rebase
 - `main`: merge commit only
 - `release-*` and `v[0-9]*.[0-9]*.[0-9]*`: protected by the shared review/deletion/non-fast-forward ruleset
 
@@ -74,7 +74,8 @@ additive to this shared baseline.
 ## Enroll a repository
 
 1. Add its exact repository name to the inclusion list in
-   `require-two-approvals.json`. Initially only `linux` is enrolled. Never use
+   `require-two-approvals.json`. `linux`, `u-boot`, `optee_os` and
+   `arm-trusted-firmware` are enrolled. Never use
    `~ALL` or wildcards here. The shared baseline still targets `~ALL`.
 2. Keep its CODEOWNERS in that repository. The policy requires two **total**
    approvals, including a required code-owner approval, on `main`, `develop`,

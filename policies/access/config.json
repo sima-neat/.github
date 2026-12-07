@@ -311,6 +311,33 @@
       "repos": {
         "sdk-private": "maintain"
       }
+    },
+    "owners-u-boot": {
+      "name": "owners-u-boot",
+      "description": "Maintainers of sima-neat/u-boot",
+      "privacy": "closed",
+      "org_roles": [],
+      "repos": {
+        "u-boot": "maintain"
+      }
+    },
+    "owners-optee-os": {
+      "name": "owners-optee-os",
+      "description": "Maintainers of sima-neat/optee_os",
+      "privacy": "closed",
+      "org_roles": [],
+      "repos": {
+        "optee_os": "maintain"
+      }
+    },
+    "owners-arm-trusted-firmware": {
+      "name": "owners-arm-trusted-firmware",
+      "description": "Maintainers of sima-neat/arm-trusted-firmware",
+      "privacy": "closed",
+      "org_roles": [],
+      "repos": {
+        "arm-trusted-firmware": "maintain"
+      }
     }
   },
   "legacy_teams": {

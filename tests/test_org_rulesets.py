@@ -236,10 +236,11 @@ class RulesetTests(unittest.TestCase):
         result = self.run_sync(success=False)
         self.assertIn('Ruleset verification failed', result.stderr)
 
-    def test_linux_only_enrollment_keeps_shared_baseline_and_merge_methods(self):
+    def test_enrollment_keeps_shared_baseline_and_merge_methods(self):
         review = json.loads((POLICIES / 'require-two-approvals.json').read_text())
         baseline = json.loads((POLICIES / 'protect-main-develop.json').read_text())
-        self.assertEqual(review['conditions']['repository_name']['include'], ['linux'])
+        self.assertEqual(review['conditions']['repository_name']['include'],
+                         ['linux', 'u-boot', 'optee_os', 'arm-trusted-firmware'])
         self.assertEqual(baseline['conditions']['repository_name']['include'], ['~ALL'])
         self.assertEqual(review['conditions']['ref_name'], baseline['conditions']['ref_name'])
         self.assertEqual(review['rules'][0]['parameters']['required_approving_review_count'], 2)

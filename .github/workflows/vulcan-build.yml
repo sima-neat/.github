@@ -40,6 +40,11 @@ on:
         required: false
         default: default
         type: string
+      market:
+        description: "Runner purchase option: spot or on-demand. Empty preserves the scaler profile default; On-Demand overrides require a policy grant."
+        required: false
+        default: ""
+        type: string
       working_directory:
         description: Directory under the checked-out repository where the build command runs.
         required: false
@@ -176,6 +181,7 @@ jobs:
           RUNNER_PROFILE: ${{ inputs.runner_profile }}
           ARCHITECTURE: ${{ inputs.architecture }}
           CAPACITY: ${{ inputs.capacity }}
+          MARKET: ${{ inputs.market }}
           SDK_CACHE: ${{ inputs.sdk_cache }}
           CACHE: ${{ inputs.cache }}
         run: |
@@ -189,6 +195,7 @@ jobs:
           profile = os.environ["RUNNER_PROFILE"].strip().lower()
           architecture = os.environ["ARCHITECTURE"].strip().lower()
           capacity = os.environ["CAPACITY"].strip().lower()
+          market = os.environ["MARKET"].strip().lower()
           vulcan_env = os.environ["VULCAN_ENV"].strip().lower()
           sdk_cache = os.environ["SDK_CACHE"].strip().lower()
           cache = os.environ["CACHE"].strip().lower()
@@ -209,6 +216,10 @@ jobs:
               if value and not label_pattern.fullmatch(value):
                   print(f"Unsupported {name} label: {value}", file=sys.stderr)
                   sys.exit(1)
+
+          if market not in {"", "spot", "on-demand"}:
+              print(f"Unsupported market: {market}", file=sys.stderr)
+              sys.exit(1)
 
           effective_cache = cache
           if profile == "sdk":
@@ -281,6 +292,9 @@ jobs:
                   "ubuntu",
                   capacity,
               ]
+
+          if market:
+              labels.append(f"runner-market-{market}")
 
           github_output = os.environ["GITHUB_OUTPUT"]
           with open(github_output, "a", encoding="utf-8") as out:

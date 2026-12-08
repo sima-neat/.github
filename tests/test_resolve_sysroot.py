@@ -27,6 +27,7 @@ def mirror(versions, *, corrupt=False):
 @pytest.mark.parametrize('firmware,version,channel', [
     ('3.0.0_master_B2263', '3.0.0~pre2263', 'pre-release'),
     ('3.0.0_develop_B2121', '3.0.0~git202610140145.e5ece50-2121', 'daily'),
+    ('3.1.0_develop_B3120', '3.1.0~git202612020244.3e3b68e-3120', 'daily'),
 ])
 def test_resolves_unique_cohort_using_verified_by_hash(firmware, version, channel):
     fetch, calls = mirror([version, '3.0.0~pre1', '3.0.0~git202601010000.abcdef0-12'])
@@ -52,7 +53,7 @@ def test_checksum_mismatch_fails_without_flat_index_fallback():
     assert len(calls) == 2
 
 
-@pytest.mark.parametrize('value', ['', '3.0.0', '3.0.0_master_B2263\n', '$(id)', '3.0.0_release_B2263'])
+@pytest.mark.parametrize('value', ['', '2.1.3_develop_B3120', '4.0.0_develop_B3120', '3.0.0', '3.0.0_master_B2263\n', '$(id)', '3.0.0_release_B2263'])
 def test_invalid_firmware_rejected(value):
     with pytest.raises(ValueError):
         R.firmware_identity(value)

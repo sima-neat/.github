@@ -117,6 +117,20 @@ The private `ui` repository grants `dev` write access and `owners-ui` admin
 access. The `owners-ui` team owns all files through `@sima-neat/owners-ui` in
 CODEOWNERS. Team membership is managed in GitHub rather than by this policy.
 
+The private `sdk-private` repository is dedicated to SOCSW's sensitive SDK and
+PIB development. The `dev` team has **write** access, and
+`owners-sdk-private` has **maintain** access to this repository only, with no
+organization roles. The owner team owns all files through
+`@sima-neat/owners-sdk-private` in CODEOWNERS on `main` and `develop`.
+
+Team membership is managed in GitHub rather than by the sync script. Its
+initial members are:
+
+| Person | GitHub login |
+|---|---|
+| Tim Genske | `timgenske-socsw` |
+| Satish Chandra | `satishchandra-blip` |
+
 The `cloud` team has maintain access to `vulcan`, `arthas`, and `kerrigan`.
 
 The `owners-vulcan` team has **admin** access to `vulcan` only, with no

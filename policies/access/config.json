@@ -64,7 +64,8 @@
         "llima-transformers": "maintain",
         "code": "maintain",
         "blogs": "write",
-        "ui": "write"
+        "ui": "write",
+        "sdk-private": "write"
       }
     },
     "devops": {
@@ -300,6 +301,15 @@
       "org_roles": [],
       "repos": {
         "ui": "admin"
+      }
+    },
+    "owners-sdk-private": {
+      "name": "owners-sdk-private",
+      "description": "SOCSW code owners and maintainers for sdk-private",
+      "privacy": "closed",
+      "org_roles": [],
+      "repos": {
+        "sdk-private": "maintain"
       }
     }
   },

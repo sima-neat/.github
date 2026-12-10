@@ -127,10 +127,28 @@ def test_unpublished_official_pin_fails_at_resolution():
         R.resolve_manifest(manifest, fetch)
 
 
-def test_official_index_checksum_mismatch_fails():
-    fetch, _, _ = official_repository(['3.0.1'], corrupt=True)
+def test_official_index_checksum_mismatch_fails_after_retries():
+    fetch, calls, _ = official_repository(['3.0.1'], corrupt=True)
+    waits = []
     with pytest.raises(ValueError, match='SHA256'):
-        R.resolve_official('3.0.1_master_B2796', '3.0.1', fetch)
+        R.verified_versions(f'{R.OFFICIAL_REPOSITORY}/dists/agate', fetch, by_hash=False, sleep=waits.append)
+    assert len(calls) == 6 and waits == [5, 10]
+
+
+def test_official_index_republished_between_downloads_is_retried():
+    stale, _, _ = official_repository(['3.0.0'])
+    fresh, _, digest = official_repository(['3.0.0', '3.0.1'])
+    calls = []
+    def fetch(url):
+        calls.append(url)
+        # First Release is the old one, but the index is already the new one.
+        if len(calls) == 1:
+            return stale(url)
+        return fresh(url)
+    waits = []
+    _, seen, versions = R.verified_versions(f'{R.OFFICIAL_REPOSITORY}/dists/agate', fetch,
+                                            by_hash=False, sleep=waits.append)
+    assert seen == digest and '3.0.1' in versions and waits == [5] and len(calls) == 4
 
 
 @pytest.mark.parametrize('firmware,pin', [

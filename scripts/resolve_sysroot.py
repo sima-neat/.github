@@ -92,17 +92,25 @@ def index_reference(release: str) -> tuple[str, int]:
     return entries[0]
 
 
-def verified_versions(root: str, fetcher, *, by_hash: bool) -> tuple[str, str, set[str]]:
+def verified_versions(root: str, fetcher, *, by_hash: bool, attempts: int = 3,
+                      sleep=time.sleep) -> tuple[str, str, set[str]]:
     """Return the index URL, its SHA256 and every Palette version it lists.
 
     The Packages.gz bytes must match the size and SHA256 that Release declares.
+    A repository without by-hash paths can change Packages.gz between the two
+    downloads while it is being republished, so a mismatch there re-reads
+    Release and tries again before failing. A by-hash mismatch is never retried.
     """
-    digest, size = index_reference(fetcher(f"{root}/Release").decode())
-    index_url = (f"{root}/non-free/binary-arm64/by-hash/SHA256/{digest}" if by_hash
-                 else f"{root}/{INDEX}")
-    compressed = fetcher(index_url)
-    if len(compressed) != size or hashlib.sha256(compressed).hexdigest() != digest:
-        raise ValueError("Packages.gz size or SHA256 does not match Release")
+    for attempt in range(attempts if not by_hash else 1):
+        digest, size = index_reference(fetcher(f"{root}/Release").decode())
+        index_url = (f"{root}/non-free/binary-arm64/by-hash/SHA256/{digest}" if by_hash
+                     else f"{root}/{INDEX}")
+        compressed = fetcher(index_url)
+        if len(compressed) == size and hashlib.sha256(compressed).hexdigest() == digest:
+            break
+        if by_hash or attempt == attempts - 1:
+            raise ValueError("Packages.gz size or SHA256 does not match Release")
+        sleep(5 * (attempt + 1))
     versions = set()
     for record in re.split(r"\n\s*\n", gzip.decompress(compressed).decode()):
         fields = dict(line.split(": ", 1) for line in record.splitlines()

@@ -61,10 +61,9 @@ def decide(manifest: dict, tag: str | None) -> dict:
     if match := OFFICIAL_TAG.fullmatch(tag):
         if match[1] != package:
             raise ValueError(f"release tag {tag} differs from package-version {package}")
+        # A pin, when present, was checked above (master firmware, matching base).
         if identity and official_pin is None:
             raise ValueError(f"official tag {tag} needs an official sdk.sysroot-version pin in the manifest")
-        if identity and identity[2] != "master":
-            raise ValueError(f"official tag {tag} needs master firmware, not {firmware}")
         return {"kind": "official", "package_version": package, "tag": tag}
 
     if match := BUILD_TAG.fullmatch(tag):

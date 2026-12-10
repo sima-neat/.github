@@ -12,7 +12,10 @@
   "conditions": {
     "repository_name": {
       "include": [
-        "linux"
+        "linux",
+        "u-boot",
+        "optee_os",
+        "arm-trusted-firmware"
       ],
       "exclude": [],
       "protected": false

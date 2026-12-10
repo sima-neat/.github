@@ -12,7 +12,7 @@
   "conditions": {
     "repository_name": {
       "include": ["~ALL"],
-      "exclude": ["linux"],
+      "exclude": ["linux", "u-boot", "optee_os", "arm-trusted-firmware"],
       "protected": false
     },
     "ref_name": {

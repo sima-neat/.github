@@ -198,6 +198,26 @@ owner team (plus the existing organization-admin bypass). Owner-team bypass is
 pull-request-only and applies only to that update rule, not review requirements.
 Complete the scratch acceptance in the ruleset README before rollout.
 
+The `u-boot`, `optee_os` and `arm-trusted-firmware` repositories hold the
+SiMa.ai builds of U-Boot, OP-TEE OS and Trusted Firmware-A under their upstream
+names. They stay private until they are published, and each has one team grant:
+
+| Repository | Team | Repository permission |
+|---|---|---|
+| `u-boot` | `owners-u-boot` | maintain |
+| `optee_os` | `owners-optee-os` | maintain |
+| `arm-trusted-firmware` | `owners-arm-trusted-firmware` | maintain |
+
+Each owners team will own its repository's files through CODEOWNERS once code
+is imported. Team membership is managed in GitHub rather than by this policy.
+As in `linux`, pull requests into protected branches need two total approvals,
+including a required code-owner approval
+(`policies/org-rulesets/require-two-approvals.json`), so each team needs enough
+eligible reviewers other than the author. The OP-TEE team is `owners-optee-os`,
+not `owners-optee_os`, because team slugs in the owner-only merge mapping allow
+only lowercase letters, digits and hyphens. Owner-only merges into `main` are
+not enabled for these repositories yet.
+
 The `qa` team has organization-wide read access and write access for repos
 where QA needs to contribute tests, issues, and validation work:
 

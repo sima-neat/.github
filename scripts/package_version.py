@@ -49,6 +49,14 @@ def decide(manifest: dict, tag: str | None) -> dict:
             raise ValueError("manifest elxr_version must be X.Y.Z_master_BN or X.Y.Z_develop_BN")
     sdk = manifest.get("sdk") if isinstance(manifest.get("sdk"), dict) else {}
     official_pin = sdk.get("sysroot-version")
+    if official_pin is not None:
+        # Same rule as resolve_sysroot.manifest_selection(): an official pin is
+        # the master firmware's platform base, optionally with a release suffix.
+        if not identity:
+            raise ValueError("an official sdk.sysroot-version pin needs elxr_version in the manifest")
+        if (identity[2] != "master" or not isinstance(official_pin, str)
+                or not re.fullmatch(re.escape(identity[1]) + r"(?:[-+][0-9A-Za-z.+-]+)?", official_pin)):
+            raise ValueError("sdk.sysroot-version must pin an official release matching the master firmware base")
 
     if match := OFFICIAL_TAG.fullmatch(tag):
         if match[1] != package:

@@ -87,18 +87,62 @@ def release_manifest():
             'sdk': {'channel': 'develop', 'sysroot-version': '3.0.0'}}
 
 
+def official_repository(versions, *, corrupt=False):
+    text = '\n\n'.join(f'Package: simaai-palette-modalix\nVersion: {v}\nArchitecture: arm64\n' for v in versions)
+    data = gzip.compress(text.encode())
+    digest = hashlib.sha256(data).hexdigest()
+    calls = []
+    def fetch(url):
+        calls.append(url)
+        assert url.startswith(R.OFFICIAL_REPOSITORY + '/dists/agate/'), url
+        if url.endswith('/Release'):
+            return f'SHA256:\n {digest} {len(data)} {R.INDEX}\n'.encode()
+        assert url.endswith('/' + R.INDEX)
+        return b'corrupt' if corrupt else data
+    return fetch, calls, digest
+
+
 @pytest.mark.parametrize('version,firmware', [
     ('3.0.0', '3.0.0_master_B2499'),
     ('3.0.1', '3.0.1_master_B2796'),
 ])
-def test_official_pin_avoids_development_index_and_preserves_sdk_identity(version, firmware):
-    def no_network(url):
-        pytest.fail('Official release pin must not search a development index: ' + url)
+def test_official_pin_is_checked_in_the_release_repository_only(version, firmware):
+    fetch, calls, digest = official_repository(['3.0.0', '3.0.1', '3.0.1~pre2796'])
     manifest = {'platform-version': version, 'elxr_version': firmware,
                 'sdk': {'channel': 'develop', 'sysroot-version': version}}
-    result = R.resolve_manifest(manifest, no_network)
+    result = R.resolve_manifest(manifest, fetch)
     assert result == {'elxr_version': firmware, 'sysroot_version': version,
-                      'channel': 'release', 'package': R.PACKAGE, 'source': 'release-sdk-manifest'}
+                      'channel': 'release', 'package': R.PACKAGE, 'source': 'release-sdk-manifest',
+                      'index_url': f'{R.OFFICIAL_REPOSITORY}/dists/agate/{R.INDEX}',
+                      'index_sha256': digest}
+    assert len(calls) == 2
+    assert not any(R.MIRROR in url for url in calls)
+
+
+def test_unpublished_official_pin_fails_at_resolution():
+    fetch, _, _ = official_repository(['3.0.0'])
+    manifest = {'platform-version': '3.0.1', 'elxr_version': '3.0.1_master_B2796',
+                'sdk': {'channel': 'develop', 'sysroot-version': '3.0.1'}}
+    with pytest.raises(ValueError, match='not published'):
+        R.resolve_manifest(manifest, fetch)
+
+
+def test_official_index_checksum_mismatch_fails():
+    fetch, _, _ = official_repository(['3.0.1'], corrupt=True)
+    with pytest.raises(ValueError, match='SHA256'):
+        R.resolve_official('3.0.1_master_B2796', '3.0.1', fetch)
+
+
+@pytest.mark.parametrize('firmware,pin', [
+    ('3.0.1_develop_B2796', '3.0.1'),
+    ('3.0.1_master_B2796', '3.0.0'),
+    ('3.0.1_master_B2796', '3.0.1~pre2796'),
+])
+def test_official_pin_requires_matching_master_firmware(firmware, pin):
+    def no_network(url):
+        pytest.fail('An invalid pin must fail before any download: ' + url)
+    with pytest.raises(ValueError, match='official release'):
+        R.resolve_official(firmware, pin, no_network)
 
 
 @pytest.mark.parametrize('pin', [None, '', '3.0.1', '3.0.0~pre2499', '3.0.0\n', '$(id)', 300])
@@ -143,6 +187,8 @@ def test_release_cli_emits_existing_workflow_outputs_receipt_and_summary(tmp_pat
     monkeypatch.setenv('GITHUB_STEP_SUMMARY', str(summary))
     monkeypatch.setattr(sys, 'argv', ['resolve_sysroot.py', '--manifest', str(manifest), '--receipt', str(receipt)])
     monkeypatch.setattr(R, 'resolve', lambda *args: pytest.fail('Release CLI must not use development resolution'))
+    official_fetch, _, _ = official_repository(['3.0.0'])
+    monkeypatch.setattr(R, 'fetch', official_fetch)
     R.main()
     assert json.loads(receipt.read_text())['sysroot_version'] == '3.0.0'
     assert output.read_text() == 'elxr_version=3.0.0_master_B2499\nsysroot_version=3.0.0\n'

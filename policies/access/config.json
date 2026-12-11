@@ -193,7 +193,9 @@
         "model-compiler": "write",
         "llima": "write",
         "models": "write",
-        "kernels": "write"
+        "kernels": "write",
+        "elxr": "write",
+        "pasha": "write"
       }
     },
     "ae": {
@@ -273,7 +275,9 @@
       "privacy": "closed",
       "org_roles": [],
       "repos": {
-        "linux": "maintain"
+        "linux": "maintain",
+        "elxr": "maintain",
+        "pasha": "maintain"
       }
     },
     "reviewers-linux": {

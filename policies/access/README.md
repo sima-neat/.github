@@ -198,6 +198,10 @@ owner team (plus the existing organization-admin bypass). Owner-team bypass is
 pull-request-only and applies only to that update rule, not review requirements.
 Complete the scratch acceptance in the ruleset README before rollout.
 
+The private `elxr` and `pasha` repositories grant `platform` write access and
+`owners-linux` maintain access. Both repositories assign all files to
+`@sima-neat/owners-linux` in `.github/CODEOWNERS`. They remain private for now.
+
 The `qa` team has organization-wide read access and write access for repos
 where QA needs to contribute tests, issues, and validation work:
 

@@ -140,9 +140,9 @@ all GPU tiers.
 Set `vulcan_env: staging` explicitly. The workflow rejects GPU requests for any
 other environment.
 
-Do not set `market` on GPU jobs yet, not even `market: spot`. The Vulcan scaler
-refuses explicit markets for this profile until it supports them and grants the
-calling repository, so the job would stay queued.
+GPU runners use Spot by default. Jobs from `main` and `develop` of
+`sima-neat/models` and `sima-neat/vulcan` may set `market: on-demand`. On-Demand
+requests from other repositories or branches are refused and stay queued.
 
 Callers should resolve `capacity` from a schema-validated model resource
 request before invoking the GPU job. The model owns minimum GPU/host memory and

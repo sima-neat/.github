@@ -140,10 +140,9 @@ all GPU tiers.
 Set `vulcan_env: staging` explicitly. The workflow rejects GPU requests for any
 other environment.
 
-GPU runners use Spot by default. Jobs in `sima-neat/models` and
-`sima-neat/vulcan` may set `market: on-demand` from `main`, `develop`, and
-`feat/*`, `feature/*`, `fix/*`, `codex/*` and `claude/*` branches. On-Demand
-requests from other repositories or branches are refused and stay queued.
+GPU runners use Spot by default. Jobs from any branch of `sima-neat/models` and
+`sima-neat/vulcan` may set `market: on-demand`. On-Demand requests from other
+repositories are refused and stay queued.
 
 Callers should resolve `capacity` from a schema-validated model resource
 request before invoking the GPU job. The model owns minimum GPU/host memory and

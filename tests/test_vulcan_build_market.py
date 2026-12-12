@@ -11,11 +11,11 @@ import pytest
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/vulcan-build.yml"
 
 
-def resolve(tmp_path, market, profile="sdk"):
+def resolve(tmp_path, market, profile="sdk", architecture="arm64", capacity="default"):
     content = WORKFLOW.read_text()
     script = textwrap.dedent(content.split("python3 - <<'PY'\n", 1)[1].split("          PY\n", 1)[0])
     output = tmp_path / "output"
-    env = dict(os.environ, RUNNER_PROFILE=profile, ARCHITECTURE="arm64", CAPACITY="default",
+    env = dict(os.environ, RUNNER_PROFILE=profile, ARCHITECTURE=architecture, CAPACITY=capacity,
                MARKET=market, VULCAN_ENV="stg", SDK_CACHE="sdk-latest", CACHE="", GITHUB_OUTPUT=str(output))
     result = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True)
     labels = None
@@ -43,4 +43,23 @@ def test_invalid_market_fails_before_queueing_job(tmp_path):
     result, labels = resolve(tmp_path, "on-demand,spot")
     assert result.returncode != 0
     assert "Unsupported market" in result.stderr
+    assert labels is None
+
+
+@pytest.mark.parametrize("market", ["", "on-demand"])
+def test_gpu_profile_emits_the_labels_the_scaler_selects(tmp_path, market):
+    result, labels = resolve(tmp_path, market, "gpu", "amd64", "moderate")
+    assert result.returncode == 0, result.stderr
+    expected = ["self-hosted", "linux", "amd64", "vulcan-stg", "gpu", "moderate"]
+    assert labels == expected + ([f"runner-market-{market}"] if market else [])
+
+
+@pytest.mark.parametrize("profile,architecture,error", [
+    ("gpu", "arm64", "supports only amd64"),
+    ("qat", "amd64", "Unsupported runner_profile: qat"),
+])
+def test_unserved_gpu_requests_fail_before_queueing(tmp_path, profile, architecture, error):
+    result, labels = resolve(tmp_path, "", profile, architecture)
+    assert result.returncode != 0
+    assert error in result.stderr
     assert labels is None

@@ -175,10 +175,10 @@ jobs:
 | --- | --- | --- |
 | `vulcan_env` | empty | Vulcan environment override. Empty uses the caller repository or organization `VULCAN_ENV` variable, then `dev`. |
 | `sdk_cache` | `sdk-latest` | SDK cache snapshot label requested from Vulcan, such as `sdk-latest` or `sdk-2.1`. |
-| `runner_profile` | `sdk` | Runner environment: `sdk`, `ros2`, `model-compiler`, or `ubuntu`. |
-| `architecture` | `arm64` | Runner architecture. The ROS2 profile currently supports only `arm64`. |
+| `runner_profile` | `sdk` | Runner environment: `sdk`, `ros2`, `model-compiler`, `ubuntu`, or `gpu`. |
+| `architecture` | `arm64` | Runner architecture. The ROS2 profile currently supports only `arm64`, and the GPU profile only `amd64`. |
 | `cache` | empty | Profile cache label. Use `ros2-latest` for the ROS2 profile. |
-| `capacity` | `default` | Runner size hint. Supported aliases are `cheaper`, `cheap`, `default`, `expensive`, and `most-expensive`. |
+| `capacity` | `default` | Runner size hint. Supported aliases are `cheaper`, `cheap`, `default`, `moderate`, `expensive`, and `most-expensive`. |
 | `working_directory` | `.` | Directory in the checked-out repository where commands run. |
 | `build_command` | `./build.sh --all --clean` | Main build command. |
 | `pre_build_command` | empty | Optional command to run before `build_command`. |

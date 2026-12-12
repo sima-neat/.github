@@ -47,7 +47,7 @@ def test_invalid_market_fails_before_queueing_job(tmp_path):
 
 
 @pytest.mark.parametrize("market", ["", "on-demand"])
-@pytest.mark.parametrize("vulcan_env", ["stg", "staging"])
+@pytest.mark.parametrize("vulcan_env", ["stg", "staging", "prd", "prod", "production"])
 def test_gpu_profile_emits_gpu_labels(tmp_path, market, vulcan_env):
     result, labels = resolve(tmp_path, market, "gpu", "amd64", "moderate", vulcan_env)
     assert result.returncode == 0, result.stderr
@@ -57,8 +57,7 @@ def test_gpu_profile_emits_gpu_labels(tmp_path, market, vulcan_env):
 
 @pytest.mark.parametrize("profile,architecture,vulcan_env,error", [
     ("gpu", "arm64", "stg", "supports only amd64"),
-    ("gpu", "amd64", "dev", "available only in staging, not dev"),
-    ("gpu", "amd64", "production", "available only in staging, not production"),
+    ("gpu", "amd64", "dev", "available only in staging and production, not dev"),
     ("qat", "amd64", "stg", "Unsupported runner_profile: qat"),
 ])
 def test_unserved_gpu_requests_fail_before_queueing(tmp_path, profile, architecture, vulcan_env, error):

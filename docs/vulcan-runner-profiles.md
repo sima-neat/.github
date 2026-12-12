@@ -110,7 +110,7 @@ the profile is `model-compiler`.
 
 Use `runner_profile: gpu` for single-GPU work such as quantization-aware
 training or robot simulation. It replaces the former `qat` profile. GPU runners
-are available in staging only, support AMD64 only, and register only after the
+are available in staging and production, support AMD64 only, and register only after the
 NVIDIA driver, Docker, and NVIDIA container runtime pass host validation.
 
 ```yaml
@@ -137,8 +137,8 @@ simulators. It has more CPU and host memory than `default` but less GPU memory:
 16 GB instead of 24 GB. See `docs/runner-scaler.md` in `sima-neat/vulcan` for
 all GPU tiers.
 
-Set `vulcan_env: staging` explicitly. The workflow rejects GPU requests for any
-other environment.
+Set `vulcan_env` to `staging` or `production`. The workflow rejects GPU requests
+for any other environment, including the `dev` default.
 
 GPU runners use Spot by default. Jobs from any branch of `sima-neat/models` and
 `sima-neat/vulcan` may set `market: on-demand`. On-Demand requests from other

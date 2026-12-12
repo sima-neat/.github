@@ -1,0 +1,26 @@
+name: Test Vulcan build runner labels
+on:
+  pull_request:
+    paths:
+      - .github/workflows/vulcan-build.yml
+      - .github/workflows/test-vulcan-build.yml
+      - tests/test_vulcan_build_market.py
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/vulcan-build.yml
+      - .github/workflows/test-vulcan-build.yml
+      - tests/test_vulcan_build_market.py
+permissions:
+  contents: read
+jobs:
+  test:
+    name: Runner labels
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: python -m pip install pytest
+      - run: python -m pytest -q tests/test_vulcan_build_market.py

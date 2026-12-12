@@ -275,6 +275,10 @@ jobs:
               if effective_cache:
                   print("GPU profile does not accept a cache label.", file=sys.stderr)
                   sys.exit(1)
+              # No other environment has a GPU pool, so the job would queue forever.
+              if vulcan_env not in {"stg", "staging"}:
+                  print(f"GPU profile is available only in staging, not {vulcan_env}; set vulcan_env: staging.", file=sys.stderr)
+                  sys.exit(1)
               labels = [
                   "self-hosted",
                   "linux",

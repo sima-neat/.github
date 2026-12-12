@@ -137,6 +137,13 @@ simulators. It has more CPU and host memory than `default` but less GPU memory:
 16 GB instead of 24 GB. See `docs/runner-scaler.md` in `sima-neat/vulcan` for
 all GPU tiers.
 
+Set `vulcan_env: staging` explicitly. The workflow rejects GPU requests for any
+other environment.
+
+Do not set `market` on GPU jobs yet, not even `market: spot`. The Vulcan scaler
+refuses explicit markets for this profile until it supports them and grants the
+calling repository, so the job would stay queued.
+
 Callers should resolve `capacity` from a schema-validated model resource
 request before invoking the GPU job. The model owns minimum GPU/host memory and
 storage requirements; Vulcan owns the mapping from capacity labels to approved

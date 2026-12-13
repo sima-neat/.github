@@ -3,6 +3,16 @@ run-name: Device readiness for ${{ inputs.elxr_version }}
 
 # Reports which CI devices are on an eLxr build. It never changes a device.
 on:
+  # Called by elxr-bump.yml in this repository; needs `secrets: inherit`.
+  workflow_call:
+    inputs:
+      elxr_version:
+        required: true
+        type: string
+      pcie_driver:
+        required: false
+        default: ''
+        type: string
   workflow_dispatch:
     inputs:
       elxr_version:

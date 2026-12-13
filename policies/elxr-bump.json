@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "waves": [["codecs", "kernels"], ["runner"], ["llima", "scheduler"], ["core"], ["apps"], ["sdk"]],
+  "dependency_names": {"neat-core": "core"},
+  "pins": {
+    "apps": {"neat-core": ["ref", "spec"]},
+    "sdk": {"core": ["ref"], "apps": ["ref"]}
+  }
+}

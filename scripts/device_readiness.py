@@ -105,7 +105,7 @@ def inventory(version, config, get, repository, load_index):
     return result
 
 
-def judge_pcie(data, probe, host_version=None):
+def judge_pcie(data, probe, expected_driver=None):
     """(ready, what was found) for the PCIe host and card."""
     if data['pcie_group_problem']:
         return False, data['pcie_group_problem']
@@ -119,15 +119,17 @@ def judge_pcie(data, probe, host_version=None):
         return False, f'The card is on {probe["card_build"]}'
     if not probe.get('device_present'):
         return False, 'The card is on the right build, but the host has no PCIe device for it'
-    if host_version:
-        wrong = [f'{name} {version or "not installed"}' for name, version in probe['host_packages'].items()
-                 if version != host_version]
-        if wrong:
-            return False, f'The host needs {host_version}; it has {", ".join(wrong)}'
+    driver = probe.get('driver') or {}
+    loaded, installed = driver.get('srcversion'), driver.get('installed_srcversion')
+    if loaded and installed and loaded != installed:
+        return False, 'The driver installed on the host is not the one it is running; reload it or restart the host'
+    known = [value for value in (driver.get('version'), loaded) if value]
+    if expected_driver and expected_driver not in known:
+        return False, f'The host needs driver {expected_driver}; it runs {" / ".join(known) or "an unknown one"}'
     return True, f'The card is on {probe["card_build"]}'
 
 
-def report(data, config, probe=None, host_version=None):
+def report(data, config, probe=None, expected_driver=None):
     firmware = data['devkit_firmware']
     rows = []
     for need in config['devkits']:
@@ -141,14 +143,14 @@ def report(data, config, probe=None, host_version=None):
             'on_other_builds': {runner['name']: runner['firmware'] for runner in online
                                 if runner['firmware'] != firmware},
             'offline': [runner['name'] for runner in matching if not runner['online']]})
-    pcie_ready, pcie_detail = judge_pcie(data, probe, host_version)
+    pcie_ready, pcie_detail = judge_pcie(data, probe, expected_driver)
     return {
         **{key: data[key] for key in ('elxr_version', 'platform_version', 'devkit_firmware', 'image',
                                       'image_error', 'devkit_group', 'group_problem')},
         'ready': data['group_problem'] is None and all(row['ready'] for row in rows) and pcie_ready,
         'devkits': rows,
         'pcie': {'ready': pcie_ready, 'detail': pcie_detail, 'used_by': config['pcie']['used_by'],
-                 'hosts': data['pcie_hosts'], 'probe': probe, 'expected_host_version': host_version}}
+                 'hosts': data['pcie_hosts'], 'probe': probe, 'expected_driver': expected_driver}}
 
 
 def markdown(result):
@@ -176,12 +178,18 @@ def markdown(result):
     lines += ['', f'### PCIe host and card: {mark(pcie["ready"])}', '',
               f'- Used by: {", ".join(pcie["used_by"])}', f'- Host: {names(pcie["hosts"])}', f'- {pcie["detail"]}']
     if pcie['probe']:
-        lines += [f'- Host package `{name}`: {version or "not installed"}'
-                  for name, version in pcie['probe']['host_packages'].items()]
+        driver = pcie['probe'].get('driver')
+        lines.append(f'- Host driver: could not be identified; SiMa modules loaded: {names(pcie["probe"].get("sima_modules", []))}'
+                     if not driver else
+                     f'- Host driver: `{driver["module"]}`, version {driver["version"] or "not given"}, '
+                     f'source fingerprint `{driver["srcversion"] or "not given"}`')
+        lines.append(f'- Host library: sha256 `{(pcie["probe"].get("library_sha256") or "not found")[:16]}`')
+        lines += [f'- Host package `{name}`: {version}'
+                  for name, version in pcie['probe']['host_packages'].items() if version]
         if len(pcie['hosts']) > 1:
             lines.append(f'- Only `{pcie["probe"]["host"]}` was checked; core may run on any of these hosts.')
-        if not pcie['expected_host_version']:
-            lines.append('- Host package versions are shown, not judged: no expected version was given.')
+        if not pcie['expected_driver']:
+            lines.append('- The driver is shown, not compared: no expected driver was given.')
     return '\n'.join(lines) + '\n'
 
 
@@ -193,7 +201,7 @@ def main(argv=None):
     judging = commands.add_parser('report')
     judging.add_argument('--inventory', type=Path, required=True)
     judging.add_argument('--pcie', type=Path, help='probe result; a missing file means the probe did not finish')
-    judging.add_argument('--pcie-host-version', default='')
+    judging.add_argument('--pcie-driver', default='')
     for command in (collecting, judging):
         command.add_argument('--output', type=Path, required=True)
     args = parser.parse_args(argv)
@@ -223,7 +231,7 @@ def main(argv=None):
                            os.environ.get('GITHUB_REPOSITORY', 'sima-neat/.github'), load_index)
     else:
         probe = json.loads(args.pcie.read_text()) if args.pcie and args.pcie.is_file() else None
-        result = report(json.loads(args.inventory.read_text()), config, probe, args.pcie_host_version.strip())
+        result = report(json.loads(args.inventory.read_text()), config, probe, args.pcie_driver.strip())
         print(markdown(result), end='')
     args.output.write_text(json.dumps(result, indent=2) + '\n')
 

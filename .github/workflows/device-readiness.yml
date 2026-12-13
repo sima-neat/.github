@@ -9,8 +9,8 @@ on:
         description: eLxr build as in deps/manifest.json, for example 3.1.0_develop_B3393
         required: true
         type: string
-      pcie_host_version:
-        description: Expected simaai-pcie-host and simaai-mla-drv-dkms version (optional)
+      pcie_driver:
+        description: Expected PCIe host driver, as the version or source fingerprint an earlier report shows (optional)
         required: false
         default: ''
         type: string
@@ -92,11 +92,11 @@ jobs:
           name: pcie-probe
       - name: Write the report
         env:
-          PCIE_HOST_VERSION: ${{ inputs.pcie_host_version }}
+          PCIE_DRIVER: ${{ inputs.pcie_driver }}
         run: |
           set -o pipefail
           python3 scripts/device_readiness.py report --inventory inventory.json --pcie pcie.json \
-            --pcie-host-version "$PCIE_HOST_VERSION" --output readiness.json | tee -a "$GITHUB_STEP_SUMMARY"
+            --pcie-driver "$PCIE_DRIVER" --output readiness.json | tee -a "$GITHUB_STEP_SUMMARY"
           jq -e .ready readiness.json > /dev/null || echo '::warning::Not every device is ready; see the summary'
       - uses: actions/upload-artifact@v4
         with:

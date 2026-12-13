@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -19,7 +20,9 @@ REPOSITORY = 'sima-neat/.github'
 INDEX = {'builds': [{'name': name} for name in (
     '3.1.0_daily_develop_B3393', '3.1.0_daily_develop_B33930', '3.0.1_release_master_B2798')]}
 PROBE = {'host': 'host', 'card_build': NEW, 'card_error': None, 'device_present': True,
-         'host_packages': {'simaai-pcie-host': '1', 'simaai-mla-drv-dkms': '1'}}
+         'driver': {'module': 'simaai_mla', 'version': None, 'srcversion': 'ABC', 'installed_srcversion': 'ABC'},
+         'sima_modules': ['simaai_mla'], 'library_sha256': 'f' * 64,
+         'host_packages': {'simaai-pcie-host': None, 'simaai-mla-drv-dkms': None}}
 
 
 def runner(name, labels, status='online'):
@@ -50,9 +53,9 @@ def github(devkits, *, pcie_label='3.1.0-pcie-test', group=None, repositories=()
     return get
 
 
-def run(devkits, version=NEW, probe=PROBE, host_version='', index=lambda: INDEX, **kwargs):
+def run(devkits, version=NEW, probe=PROBE, expected_driver='', index=lambda: INDEX, **kwargs):
     data = readiness.inventory(version, CONFIG, github(devkits, **kwargs), REPOSITORY, index)
-    return readiness.report(data, CONFIG, probe, host_version)
+    return readiness.report(data, CONFIG, probe, expected_driver)
 
 
 def test_ready_when_every_need_has_a_device_on_the_build():
@@ -99,17 +102,19 @@ def test_image_list_failure_is_shown_but_does_not_decide():
     assert result['ready'] and 'down' in readiness.markdown(result)
 
 
-@pytest.mark.parametrize('change, host_version, detail', [
+@pytest.mark.parametrize('change, expected_driver, detail', [
     (None, '', 'did not finish'),
     ({'card_build': OLD}, '', OLD),
     ({'card_build': None, 'card_error': 'Could not log in'}, '', 'Could not log in'),
     ({'device_present': False}, '', 'no PCIe device'),
-    ({}, '2', 'The host needs 2')])
-def test_pcie_is_not_ready_unless_the_probe_shows_it(change, host_version, detail):
+    ({}, 'DEF', 'The host needs driver DEF; it runs ABC'),
+    ({'driver': None}, 'DEF', 'it runs an unknown one'),
+    ({'driver': {**PROBE['driver'], 'installed_srcversion': 'DEF'}}, '', 'not the one it is running')])
+def test_pcie_is_not_ready_unless_the_probe_shows_it(change, expected_driver, detail):
     probe = None if change is None else {**PROBE, **change}
-    result = run([runner('s', [*SMALL, NEW]), runner('l', [*LARGE, NEW])], probe=probe, host_version=host_version)
+    result = run([runner('s', [*SMALL, NEW]), runner('l', [*LARGE, NEW])], probe=probe, expected_driver=expected_driver)
     assert not result['ready'] and detail in result['pcie']['detail']
-    assert run([], host_version='1')['pcie']['ready']
+    assert run([], expected_driver='ABC')['pcie']['ready']
 
 
 @pytest.mark.parametrize('pcie, repositories, problem', [
@@ -169,6 +174,63 @@ def test_probe_reads_the_card_build(code, out, build, error):
     found, problem = pcie_probe.card_build('10.0.0.2', 'sima', Path('key'), ssh)
     assert found == build and (problem is None if error is None else error in problem)
     assert 'BatchMode=yes' in calls[0]
+
+
+def test_report_shows_the_driver_however_it_was_installed():
+    text = readiness.markdown(run([]))
+    assert 'Host driver: `simaai_mla`, version not given, source fingerprint `ABC`' in text
+    assert 'Host package' not in text and 'shown, not compared' in text
+    text = readiness.markdown(run([], probe={**PROBE, 'driver': None, 'sima_modules': ['sima_a', 'sima_b']}))
+    assert 'could not be identified; SiMa modules loaded: `sima_a`, `sima_b`' in text
+
+
+def module(sys, name, loaded=True, **fields):
+    (sys / 'module' / name).mkdir(parents=True)
+    for field, value in {**({'initstate': 'live'} if loaded else {}), **fields}.items():
+        (sys / 'module' / name / field).write_text(value + '\n')
+
+
+def test_probe_finds_the_module_behind_the_device(tmp_path):
+    number = os.stat('/dev/null').st_rdev
+    module(tmp_path, 'vendor_pcie', srcversion='ABC')
+    module(tmp_path, 'simaai_other')
+    device = tmp_path / f'dev/char/{os.major(number)}:{os.minor(number)}/device/driver'
+    device.mkdir(parents=True)
+    (device / 'module').symlink_to(tmp_path / 'module/vendor_pcie')
+    assert pcie_probe.driver_module('/dev/null', tmp_path) == 'vendor_pcie'
+
+
+def test_probe_falls_back_to_the_only_sima_module(tmp_path):
+    module(tmp_path, 'simaai_mla', version='1.2', srcversion='ABC')
+    module(tmp_path, 'simaai_builtin', loaded=False)
+    assert pcie_probe.driver_module('/no/device', tmp_path) == 'simaai_mla'
+
+    def modinfo(*_, **__):
+        return SimpleNamespace(returncode=0, stdout='DEF\n')
+    assert pcie_probe.driver('simaai_mla', tmp_path, modinfo) == {
+        'module': 'simaai_mla', 'version': '1.2', 'srcversion': 'ABC', 'installed_srcversion': 'DEF'}
+    module(tmp_path, 'simaai_second')
+    assert pcie_probe.driver_module('/no/device', tmp_path) is None
+    assert pcie_probe.driver(None) is None
+
+
+def test_probe_without_modinfo_or_versions(tmp_path):
+    module(tmp_path, 'simaai_mla')
+
+    def missing(*_, **__):
+        raise FileNotFoundError
+    assert pcie_probe.driver('simaai_mla', tmp_path, missing) == {
+        'module': 'simaai_mla', 'version': None, 'srcversion': None, 'installed_srcversion': None}
+
+
+def test_remote_command_keeps_the_build_files_apart(tmp_path):
+    (tmp_path / 'build').write_text(f'SIMA_BUILD_VERSION={NEW}\nX=1')
+    (tmp_path / 'buildinfo').write_text(f'SIMA_BUILD_VERSION={OLD}\n')
+
+    def ssh(command, **options):
+        options.pop('timeout')
+        return subprocess.run(['sh', '-c', command[-1].replace('/etc/', f'{tmp_path}/')], **options)
+    assert 'disagree' in pcie_probe.card_build('h', 'u', Path('k'), ssh)[1]
 
 
 def test_probe_timeout_and_packages():

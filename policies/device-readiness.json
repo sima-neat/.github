@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "runner_group_prefix": "modalix-devkit-",
+  "repositories": ["apps", "codecs", "core", "kernels", "llima", "runner", "scheduler"],
+  "devkits": [
+    {
+      "name": "Any DevKit",
+      "labels": ["self-hosted", "Linux", "ARM64", "modalix", "vulcan-production"],
+      "minimum": 1,
+      "used_by": ["apps", "codecs", "core", "kernels", "runner", "scheduler"]
+    },
+    {
+      "name": "8 GB DevKit for kernels EV74",
+      "labels": ["self-hosted", "Linux", "ARM64", "modalix", "vulcan-production", "kernels-ev74-test", "modalix-som-8gig--single-dram"],
+      "minimum": 1,
+      "used_by": ["kernels"]
+    },
+    {
+      "name": "16 GB DevKit for kernels EV74",
+      "labels": ["self-hosted", "Linux", "ARM64", "modalix", "vulcan-production", "kernels-ev74-test", "modalix-som-16gig"],
+      "minimum": 1,
+      "used_by": ["kernels"]
+    },
+    {
+      "name": "16 GB DevKit for LLM tests",
+      "labels": ["self-hosted", "Linux", "ARM64", "modalix", "vulcan-production", "modalix-som-16gig"],
+      "minimum": 1,
+      "used_by": ["core", "llima"]
+    }
+  ],
+  "pcie": {
+    "runner_group": "pcie-hosts",
+    "labels": ["self-hosted", "Linux", "X64", "pcie"],
+    "platform_label_suffix": "-pcie-test",
+    "used_by": ["core"]
+  }
+}

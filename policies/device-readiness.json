@@ -1,7 +1,6 @@
 {
   "schema_version": 1,
   "runner_group_prefix": "modalix-devkit-",
-  "repositories": ["apps", "codecs", "core", "kernels", "llima", "runner", "scheduler"],
   "devkits": [
     {
       "name": "Any DevKit",

@@ -47,8 +47,8 @@ def image_name(firmware, index):
     return names[0] if len(names) == 1 else None
 
 
-def group_problem(group, name, config, get, base, owner):
-    """Why a repository's jobs could not be scheduled on this group, or None."""
+def group_problem(group, name, repositories, get, base):
+    """Why a job of one of these repositories could not be scheduled on this group, or None."""
     if group is None:
         return f'Runner group {name} does not exist'
     if not group.get('allows_public_repositories', False):
@@ -56,13 +56,14 @@ def group_problem(group, name, config, get, base, owner):
     if group['visibility'] == 'selected':
         allowed = {repo['full_name'].casefold() for repo in
                    collect(get, f'{base}/{group["id"]}/repositories', 'repositories')}
-        missing = [repo for repo in config['repositories'] if f'{owner}/{repo}'.casefold() not in allowed]
+        missing = [repo for repo in repositories if repo.casefold() not in allowed]
         if missing:
             return f'Runner group {name} is not open to: {", ".join(missing)}'
     return None
 
 
-def inventory(version, config, get, owner, load_index):
+def inventory(version, config, get, repository, load_index):
+    """What GitHub knows about the hardware; `repository` is the one that runs the PCIe probe."""
     match = BUILD.fullmatch(version)
     if not match:
         raise ValueError(f'Invalid eLxr version {version!r}; expected for example 3.1.0_develop_B3393')
@@ -75,6 +76,7 @@ def inventory(version, config, get, owner, load_index):
     except (OSError, ValueError, KeyError, TypeError) as error:
         result['image_error'] = f'Could not read the image list: {error}'
 
+    owner = repository.split('/')[0]
     base = f'/orgs/{quote(owner, safe="")}/actions/runner-groups'
     groups = {group['name']: group for group in collect(get, base, 'runner_groups')}
 
@@ -86,20 +88,27 @@ def inventory(version, config, get, owner, load_index):
 
     name = config['runner_group_prefix'] + platform
     result['devkit_group'] = name
-    result['group_problem'] = group_problem(groups.get(name), name, config, get, base, owner)
+    users = sorted({f'{owner}/{repo}' for need in config['devkits'] for repo in need['used_by']})
+    result['group_problem'] = group_problem(groups.get(name), name, users, get, base)
     result['devkits'] = runners(groups.get(name))
 
     pcie = config['pcie']
     wanted = [*pcie['labels'], platform + pcie['platform_label_suffix']]
     result['pcie_labels'] = wanted
-    result['pcie_hosts'] = [
-        runner['name'] for runner in runners(groups.get(pcie['runner_group']))
+    group = groups.get(pcie['runner_group'])
+    # A host this repository cannot use must not be offered to the probe job: it would wait for a day.
+    users = [*(f'{owner}/{repo}' for repo in pcie['used_by']), repository]
+    result['pcie_group_problem'] = group_problem(group, pcie['runner_group'], users, get, base)
+    result['pcie_hosts'] = [] if result['pcie_group_problem'] else [
+        runner['name'] for runner in runners(group)
         if runner['online'] and {label.casefold() for label in wanted} <= set(runner['labels'])]
     return result
 
 
 def judge_pcie(data, probe, host_version=None):
     """(ready, what was found) for the PCIe host and card."""
+    if data['pcie_group_problem']:
+        return False, data['pcie_group_problem']
     if not data['pcie_hosts']:
         return False, f'No online host has the label {data["pcie_labels"][-1]}'
     if probe is None:
@@ -169,6 +178,8 @@ def markdown(result):
     if pcie['probe']:
         lines += [f'- Host package `{name}`: {version or "not installed"}'
                   for name, version in pcie['probe']['host_packages'].items()]
+        if len(pcie['hosts']) > 1:
+            lines.append(f'- Only `{pcie["probe"]["host"]}` was checked; core may run on any of these hosts.')
         if not pcie['expected_host_version']:
             lines.append('- Host package versions are shown, not judged: no expected version was given.')
     return '\n'.join(lines) + '\n'
@@ -209,7 +220,7 @@ def main(argv=None):
                 return json.load(response)
 
         result = inventory(args.elxr_version.strip(), config, get,
-                           os.environ.get('GITHUB_REPOSITORY_OWNER', 'sima-neat'), load_index)
+                           os.environ.get('GITHUB_REPOSITORY', 'sima-neat/.github'), load_index)
     else:
         probe = json.loads(args.pcie.read_text()) if args.pcie and args.pcie.is_file() else None
         result = report(json.loads(args.inventory.read_text()), config, probe, args.pcie_host_version.strip())

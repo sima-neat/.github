@@ -19,7 +19,7 @@ warning. A red run means the report could not be made.
   [compatibility map](modalix-runner-resolution.md).
 - **Runner group.** `modalix-devkit-<platform>` exists and every listed repository
   can use it.
-- **PCIe.** On the host labelled `<platform>-pcie-test`, the card reports this exact
+- **PCIe.** Core and this repository can use the `pcie-hosts` runner group. On the host labelled `<platform>-pcie-test`, the card reports this exact
   build and the host has a PCIe device for it. The host's `simaai-pcie-host` and
   `simaai-mla-drv-dkms` versions are shown. They are compared only when the run gets
   `pcie_host_version`: the expected version is `host/platform-source.json` in the
@@ -27,7 +27,8 @@ warning. A red run means the report could not be made.
 
 The check logs in to the card with the key core CI keeps on the host and has no
 password. After the card is flashed, run core's `pcie_host/scripts/pcie-setup.sh` on
-the host once, or the report says it could not log in.
+the host once, or the report says the card refused the login. The check waits while
+a core PCIe test is using the host.
 
 When a repository changes the labels its device jobs ask for, update
 `policies/device-readiness.json` too. Nothing checks this automatically.

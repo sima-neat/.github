@@ -7,6 +7,7 @@ card needs that setup once before this can read it.
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -35,7 +36,9 @@ def card_build(host, user, key, run=subprocess.run):
         return None, 'The card did not answer over SSH'
     if answer.returncode:
         reason = (answer.stderr.strip().splitlines() or ['no reason given'])[-1]
-        return None, f'Could not log in to the card: {reason}. After flashing it, run core pcie-setup.sh on the host'
+        if 'Permission denied' in reason:
+            return None, f'The card refused the login: {reason}. Run core pcie-setup.sh on the host'
+        return None, f'Could not reach the card: {reason}'
     builds = set(re.findall(r'^\s*SIMA_BUILD_VERSION\s*=\s*([\w.+-]+)\s*$', answer.stdout, re.MULTILINE))
     if len(builds) != 1:
         return None, 'The card has no build version, or two that disagree'
@@ -49,7 +52,7 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     build, error = card_build(args.card_host, args.card_user, KEY)
-    result = {'card_build': build, 'card_error': error,
+    result = {'host': os.environ.get('RUNNER_NAME', ''), 'card_build': build, 'card_error': error,
               'device_present': Path('/dev/sima_mla_c0').exists(),
               'host_packages': {name: package_version(name) for name in PACKAGES}}
     args.output.write_text(json.dumps(result, indent=2) + '\n')

@@ -15,9 +15,10 @@ CONFIG = json.loads(readiness.CONFIG.read_text())
 OLD, NEW = '3.1.0_develop_B3120', '3.1.0_develop_B3393'
 BASE = ['self-hosted', 'Linux', 'ARM64', 'modalix', 'vulcan-production', 'kernels-ev74-test']
 SMALL, LARGE = [*BASE, 'modalix-som-8gig--single-dram'], [*BASE, 'modalix-som-16gig']
+REPOSITORY = 'sima-neat/.github'
 INDEX = {'builds': [{'name': name} for name in (
     '3.1.0_daily_develop_B3393', '3.1.0_daily_develop_B33930', '3.0.1_release_master_B2798')]}
-PROBE = {'card_build': NEW, 'card_error': None, 'device_present': True,
+PROBE = {'host': 'host', 'card_build': NEW, 'card_error': None, 'device_present': True,
          'host_packages': {'simaai-pcie-host': '1', 'simaai-mla-drv-dkms': '1'}}
 
 
@@ -25,8 +26,10 @@ def runner(name, labels, status='online'):
     return {'name': name, 'status': status, 'busy': False, 'labels': [{'name': label} for label in labels]}
 
 
-def github(devkits, *, pcie_label='3.1.0-pcie-test', group=None, repositories=()):
-    groups = [{'id': 1, 'name': 'pcie-hosts', 'visibility': 'all', 'allows_public_repositories': True}]
+def github(devkits, *, pcie_label='3.1.0-pcie-test', group=None, repositories=(), pcie=None,
+           pcie_repositories=(), hosts=('host',)):
+    groups = [{'id': 1, 'name': 'pcie-hosts', 'visibility': 'all', 'allows_public_repositories': True,
+               **(pcie or {})}]
     if group != 'missing':
         groups.append({'id': 2, 'name': 'modalix-devkit-3.1.0', 'visibility': 'all',
                        'allows_public_repositories': True, **(group or {})})
@@ -36,7 +39,9 @@ def github(devkits, *, pcie_label='3.1.0-pcie-test', group=None, repositories=()
         if path.endswith('/runner-groups'):
             return {'runner_groups': groups}
         if path.endswith('/1/runners'):
-            return {'runners': [runner('host', ['self-hosted', 'Linux', 'X64', 'pcie', pcie_label])]}
+            return {'runners': [runner(name, ['self-hosted', 'Linux', 'X64', 'pcie', pcie_label]) for name in hosts]}
+        if path.endswith('/1/repositories'):
+            return {'repositories': [{'full_name': f'sima-neat/{name}'} for name in pcie_repositories]}
         if path.endswith('/2/runners'):
             return {'runners': devkits}
         if path.endswith('/2/repositories'):
@@ -46,7 +51,7 @@ def github(devkits, *, pcie_label='3.1.0-pcie-test', group=None, repositories=()
 
 
 def run(devkits, version=NEW, probe=PROBE, host_version='', index=lambda: INDEX, **kwargs):
-    data = readiness.inventory(version, CONFIG, github(devkits, **kwargs), 'sima-neat', index)
+    data = readiness.inventory(version, CONFIG, github(devkits, **kwargs), REPOSITORY, index)
     return readiness.report(data, CONFIG, probe, host_version)
 
 
@@ -72,7 +77,7 @@ def test_offline_unlabelled_and_ambiguous_devices_are_not_ready(labels, status):
 
 
 def test_official_build_needs_its_mapped_devkit_firmware():
-    data = readiness.inventory('3.0.1_master_B2796', CONFIG, github([]), 'sima-neat', lambda: INDEX)
+    data = readiness.inventory('3.0.1_master_B2796', CONFIG, github([]), REPOSITORY, lambda: INDEX)
     assert (data['devkit_firmware'], data['image']) == ('3.0.1_master_B2798', '3.0.1_release_master_B2798')
     assert data['group_problem'] == 'Runner group modalix-devkit-3.0.1 does not exist'
 
@@ -80,7 +85,8 @@ def test_official_build_needs_its_mapped_devkit_firmware():
 @pytest.mark.parametrize('group, repositories, problem', [
     ('missing', (), 'does not exist'),
     ({'allows_public_repositories': False}, (), 'does not allow public'),
-    ({'visibility': 'selected'}, [name for name in CONFIG['repositories'] if name != 'llima'], 'not open to: llima')])
+    ({'visibility': 'selected'}, ['apps', 'codecs', 'core', 'kernels', 'runner', 'scheduler'],
+     'not open to: sima-neat/llima')])
 def test_a_group_the_repositories_cannot_use_is_not_ready(group, repositories, problem):
     result = run([runner('s', [*SMALL, NEW]), runner('l', [*LARGE, NEW])], group=group, repositories=repositories)
     assert not result['ready'] and problem in result['group_problem']
@@ -106,6 +112,28 @@ def test_pcie_is_not_ready_unless_the_probe_shows_it(change, host_version, detai
     assert run([], host_version='1')['pcie']['ready']
 
 
+@pytest.mark.parametrize('pcie, repositories, problem', [
+    ({'allows_public_repositories': False}, (), 'does not allow public'),
+    ({'visibility': 'selected'}, ['core'], 'not open to: sima-neat/.github'),
+    ({'visibility': 'selected'}, ['.github'], 'not open to: sima-neat/core')])
+def test_a_pcie_group_that_cannot_be_used_offers_no_host_to_the_probe(pcie, repositories, problem):
+    args = dict(pcie=pcie, pcie_repositories=repositories)
+    data = readiness.inventory(NEW, CONFIG, github([], **args), REPOSITORY, lambda: INDEX)
+    assert data['pcie_hosts'] == []
+    result = run([runner('s', [*SMALL, NEW]), runner('l', [*LARGE, NEW])], probe=None, **args)
+    assert not result['ready'] and problem in readiness.markdown(result)
+
+
+def test_pcie_group_open_to_both_repositories_is_probed():
+    result = run([], pcie={'visibility': 'selected'}, pcie_repositories=['core', '.github'])
+    assert result['pcie']['ready'] and result['pcie']['hosts'] == ['host']
+
+
+def test_names_the_checked_host_when_there_are_several():
+    assert 'Only `host` was checked' in readiness.markdown(run([], hosts=('host', 'other')))
+    assert 'Only' not in readiness.markdown(run([]))
+
+
 def test_no_host_for_the_platform_is_not_ready():
     result = run([], pcie_label='3.0.0-pcie-test')
     assert result['pcie']['hosts'] == [] and '3.1.0-pcie-test' in result['pcie']['detail']
@@ -114,11 +142,11 @@ def test_no_host_for_the_platform_is_not_ready():
 @pytest.mark.parametrize('version', ['3.1.0', 'B3393', '3.1.0_develop_B0', '3.1.0_develop_B1; ls', ''])
 def test_invalid_version_is_refused(version):
     with pytest.raises(ValueError, match='Invalid eLxr version'):
-        readiness.inventory(version, CONFIG, github([]), 'sima-neat', lambda: INDEX)
+        readiness.inventory(version, CONFIG, github([]), REPOSITORY, lambda: INDEX)
 
 
 def test_command_line_report_with_a_missing_probe_file(tmp_path, capsys):
-    data = readiness.inventory(NEW, CONFIG, github([]), 'sima-neat', lambda: INDEX)
+    data = readiness.inventory(NEW, CONFIG, github([]), REPOSITORY, lambda: INDEX)
     (tmp_path / 'inventory.json').write_text(json.dumps(data))
     readiness.main(['report', '--inventory', str(tmp_path / 'inventory.json'), '--pcie', str(tmp_path / 'none.json'),
                     '--output', str(tmp_path / 'out.json')])
@@ -130,13 +158,14 @@ def test_command_line_report_with_a_missing_probe_file(tmp_path, capsys):
     (0, f'SIMA_BUILD_VERSION = {NEW}\nSIMA_BUILD_VERSION={NEW}\n', NEW, None),
     (0, f'SIMA_BUILD_VERSION={NEW}\nSIMA_BUILD_VERSION={OLD}\n', None, 'disagree'),
     (0, '', None, 'no build version'),
-    (255, '', None, 'Permission denied')])
+    (255, 'Permission denied (publickey)', None, 'pcie-setup.sh'),
+    (255, 'No route to host', None, 'Could not reach the card: No route')])
 def test_probe_reads_the_card_build(code, out, build, error):
     calls = []
 
     def ssh(command, **_):
         calls.append(command)
-        return SimpleNamespace(returncode=code, stdout=out, stderr='Permission denied (publickey)\n')
+        return SimpleNamespace(returncode=code, stdout=out, stderr=out)
     found, problem = pcie_probe.card_build('10.0.0.2', 'sima', Path('key'), ssh)
     assert found == build and (problem is None if error is None else error in problem)
     assert 'BatchMode=yes' in calls[0]

@@ -19,11 +19,14 @@ warning. A red run means the report could not be made.
   [compatibility map](modalix-runner-resolution.md).
 - **Runner group.** `modalix-devkit-<platform>` exists and every listed repository
   can use it.
-- **PCIe.** Core and this repository can use the `pcie-hosts` runner group. On the host labelled `<platform>-pcie-test`, the card reports this exact
-  build and the host has a PCIe device for it. The host's `simaai-pcie-host` and
-  `simaai-mla-drv-dkms` versions are shown. They are compared only when the run gets
-  `pcie_host_version`: the expected version is `host/platform-source.json` in the
-  private scheduler repository.
+- **PCIe.** Core and this repository can use the `pcie-hosts` runner group. On the
+  host labelled `<platform>-pcie-test`, the card reports this exact build and the
+  host has a PCIe device for it.
+- **PCIe host driver.** The report shows the loaded kernel module behind the device,
+  with its version and the source fingerprint Linux keeps (`srcversion`), however it
+  was installed. It is not ready when the module file installed on the host differs
+  from the loaded one. To require a particular driver, copy its version or
+  fingerprint from a report for a build known to work into `pcie_driver`.
 
 The check logs in to the card with the key core CI keeps on the host and has no
 password. After the card is flashed, run core's `pcie_host/scripts/pcie-setup.sh` on

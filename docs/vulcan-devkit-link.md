@@ -49,7 +49,8 @@ Both commands run in a checkout of your repository.
 
 ## What happens in a run
 
-The steps marked **You** are your commands. The workflow does the rest.
+The workflow runs your commands at the right moment: `devkit_setup` if you gave one, then
+`devkit_command`, then `gpu_command`. It does everything else in this diagram by itself.
 
 ```mermaid
 sequenceDiagram
@@ -58,7 +59,7 @@ sequenceDiagram
     participant G as GPU machine
 
     H->>D: Start the job
-    Note over D: You: devkit_setup<br/>(optional)
+    Note over D: Your devkit_setup<br/>(optional)
     D->>H: Ask for a connection
     H->>G: Start the machine
     Note over G: Download your image
@@ -68,10 +69,10 @@ sequenceDiagram
 
     rect rgba(120, 160, 220, 0.2)
         Note over D,G: Private tunnel, directly<br/>between the two machines
-        Note over D: You: devkit_command<br/>starts the policy server
+        Note over D: Your devkit_command<br/>starts the policy server
         G->>D: Is the server ready?
         D-->>G: Yes
-        Note over G: You: gpu_command<br/>starts the simulator
+        Note over G: Your gpu_command<br/>starts the simulator
         loop Until the simulator is done
             G->>D: Camera images and robot state
             D-->>G: Actions

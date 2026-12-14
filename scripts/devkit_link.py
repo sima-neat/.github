@@ -348,12 +348,15 @@ def wait_for(github: GitHub, name: str, timeout: float, sleep=time.sleep, clock=
 
 # --- The caller's command -------------------------------------------------------------
 
+# Credentials are for the caller's setup only.
+HIDDEN = ("GH_TOKEN", "LINK_COMMAND", "ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+
 
 class Command:
     """The caller's command in its own process group, so that all of it can be ended."""
 
     def __init__(self, script: str) -> None:
-        environment = {key: value for key, value in os.environ.items() if key not in ("GH_TOKEN", "LINK_COMMAND")}
+        environment = {key: value for key, value in os.environ.items() if key not in HIDDEN}
         environment.update(POLICY_HOST=DEVKIT_ADDRESS, POLICY_PORT=str(POLICY_PORT))
         self.process = subprocess.Popen(["bash", "-eo", "pipefail", "-c", script], env=environment, start_new_session=True)
 
@@ -428,7 +431,7 @@ def supervise(role: str, script: str, github: GitHub, minutes: float, ready_seco
     """Run the caller's command and end it when there is nothing left for it to do.
 
     The GPU side decides the result: its command must succeed. The DevKit side serves
-    until the GPU job finishes, so its command must not end before that.
+    until the GPU job finishes. Its command may end before that only without an error.
     """
     watch = Watch(github, minutes)
     if role == "gpu":
@@ -448,7 +451,11 @@ def supervise(role: str, script: str, github: GitHub, minutes: float, ready_seco
     previous = {number: signal.signal(number, interrupted) for number in (signal.SIGINT, signal.SIGTERM)}
     command = Command(script)
     try:
-        while (code := command.process.poll()) is None:
+        ended = False
+        while (code := command.process.poll()) is None or (role == "devkit" and code == 0):
+            if code == 0 and not ended:
+                ended = True
+                print("The DevKit command ended without an error. Keeping the connection until the GPU side ends.", flush=True)
             if reason := watch.reason():
                 expected = role == "devkit" and reason == "finished"
                 print(f"{'' if expected else '::error::'}{REASONS[reason]}. Stopping the command.", flush=True)

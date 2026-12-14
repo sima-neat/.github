@@ -282,10 +282,18 @@ def test_the_devkit_serves_until_the_gpu_job_finishes(connected, tmp_path):
     assert gone(pid)
 
 
-@pytest.mark.parametrize(("script", "code"), [("exit 3", 3), ("true", 1)])
-def test_a_devkit_command_that_ends_early_fails(connected, capsys, script, code):
-    assert supervise("devkit", script) == code
+def test_a_devkit_command_that_fails_early_fails_the_job(connected, capsys):
+    assert supervise("devkit", "exit 3") == 3
     assert "while the GPU side still needed it" in capsys.readouterr().out
+
+
+def test_a_devkit_command_may_end_before_the_gpu_side_without_an_error(connected, capsys, tmp_path):
+    """The GPU side may still be saving its results, and would fail if the DevKit job ended now."""
+    started = time.monotonic()
+    assert supervise("devkit", f"touch {tmp_path}/ran", finished=lambda: time.monotonic() - started > 2) == 0
+    assert (tmp_path / "ran").exists() and time.monotonic() - started > 2
+    assert capsys.readouterr().out.count("ended without an error") == 1
+    assert supervise("devkit", "true", minutes=0.02) == 1, "it must not wait longer than the time limit"
 
 
 def test_a_paid_machine_does_not_wait_for_a_devkit_that_is_gone(connected, capsys):
@@ -324,10 +332,12 @@ def test_the_gpu_command_waits_for_the_server(connected, capsys, tmp_path):
 def test_commands_get_the_address_and_not_the_token(connected, tmp_path):
     connected.setenv("GH_TOKEN", "secret")
     connected.setenv("LINK_COMMAND", "x")
+    connected.setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "https://example.test")
+    connected.setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "secret")
     assert supervise("gpu", f'env >{tmp_path}/env') == 0
     lines = (tmp_path / "env").read_text().splitlines()
     assert "POLICY_HOST=10.78.0.2" in lines and "POLICY_PORT=8765" in lines
-    assert not [line for line in lines if line.startswith(("GH_TOKEN=", "LINK_COMMAND="))]
+    assert not [line for line in lines if line.startswith(("GH_TOKEN=", "LINK_COMMAND=", "ACTIONS_ID_TOKEN_"))]
 
 
 @pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM])
@@ -365,7 +375,7 @@ def resolve(tmp_path, **changes):
     output = tmp_path / "output"
     output.unlink(missing_ok=True)
     values = {"NAME": "link", "VULCAN_ENV": "staging", "CAPACITY": "moderate",
-              "DEVKIT_LABELS": '["modalix-som-16gig"]', "TIMEOUT_MINUTES": "30", **changes}
+              "DEVKIT_LABELS": '["modalix-som-16gig"]', "TIMEOUT_MINUTES": "30", "SETUP_MINUTES": "20", **changes}
     result = subprocess.run([sys.executable, "-c", script], env={**os.environ, **values, "GITHUB_OUTPUT": str(output)},
                             capture_output=True, text=True, check=False)
     outputs = dict(line.split("=", 1) for line in output.read_text().splitlines()) if output.exists() else {}
@@ -382,12 +392,15 @@ def test_labels_select_both_machines_in_the_same_environment(tmp_path, environme
                                              "modalix-som-16gig"]
     # The DevKit may wait 15 minutes for the GPU machine, then runs up to 10 minutes longer than it.
     assert int(outputs["cleanup_minutes"]) > 30 + 15 + 10
+    # The job must outlast the longest run of everything in it.
+    assert int(outputs["devkit_minutes"]) > 20 + 15 + 75 + 10
+    assert int(outputs["prepare_seconds"]) == (20 + 15) * 60
 
 
 @pytest.mark.parametrize("changes", [
     {"VULCAN_ENV": "dev"}, {"NAME": "Not valid"}, {"NAME": ""}, {"CAPACITY": "a b"}, {"DEVKIT_LABELS": "modalix"},
     {"DEVKIT_LABELS": '["a b"]'}, {"DEVKIT_LABELS": '{"a": 1}'}, {"TIMEOUT_MINUTES": "0"}, {"TIMEOUT_MINUTES": "76"},
-    {"TIMEOUT_MINUTES": "nan"}, {"TIMEOUT_MINUTES": "2.5"},
+    {"TIMEOUT_MINUTES": "nan"}, {"TIMEOUT_MINUTES": "2.5"}, {"SETUP_MINUTES": "0"}, {"SETUP_MINUTES": "61"},
 ])
 def test_bad_inputs_fail_before_a_machine_is_requested(tmp_path, changes):
     result, outputs = resolve(tmp_path, **changes)
@@ -396,20 +409,39 @@ def test_bad_inputs_fail_before_a_machine_is_requested(tmp_path, changes):
 
 def test_workflow_keeps_tokens_and_inputs_contained():
     workflow = yaml.safe_load(WORKFLOW.read_text())
-    assert workflow["permissions"] == {"actions": "read", "contents": "read"}
-    for name in ("devkit", "gpu"):
+    read_only = {"actions": "read", "contents": "read"}
+    # The DevKit job gets what the caller grants, which may include `id-token: write` for its setup.
+    assert "permissions" not in workflow and "permissions" not in workflow["jobs"]["devkit"]
+    assert workflow["jobs"]["resolve"]["permissions"] == {}
+    assert workflow["jobs"]["prepared"]["permissions"] == workflow["jobs"]["gpu"]["permissions"] == read_only
+    for name in ("devkit", "prepared", "gpu"):
         steps = workflow["jobs"][name]["steps"]
         for step in steps:
             script = step.get("run", "")
             assert "${{" not in script, "an input inside a shell script could run as code"
-            reads_run = "devkit_link.py wait" in script or "devkit_link.py run" in script
+            reads_run = "devkit_link.py wait" in script or "devkit_link.py run" in script or "SETUP_COMMAND" in script
             assert ("GH_TOKEN" in step.get("env", {})) == reads_run, step
             if "actions/checkout@" in step.get("uses", ""):
                 assert step["with"]["persist-credentials"] is False
-        assert steps[-1]["if"] == "always()" and steps[-1]["run"].endswith("devkit_link.py stop")
+        if name != "prepared":
+            assert steps[-1]["if"] == "always()" and steps[-1]["run"].endswith("devkit_link.py stop")
 
 
 def test_each_side_waits_for_the_other_by_its_real_name():
     jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
     assert jobs["gpu"]["env"]["PEER_JOB"] == jobs["devkit"]["name"]
     assert jobs["devkit"]["env"]["PEER_JOB"] == jobs["gpu"]["name"]
+    assert jobs["prepared"]["steps"][-1]["env"]["PEER_JOB"] == jobs["devkit"]["name"]
+
+
+def test_the_gpu_machine_starts_only_after_the_setup():
+    jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+    assert "prepared" in jobs["gpu"]["needs"] and "if" not in jobs["gpu"]
+    assert all(step["if"] == "inputs.devkit_setup != ''" for step in jobs["prepared"]["steps"])
+    names = [step.get("name") for step in jobs["devkit"]["steps"]]
+    # What the setup makes must be there for the command, so no checkout may come between them.
+    assert names.index("Check that this DevKit can create a tunnel") < names.index("Prepare the DevKit")
+    assert names.index("Prepare the DevKit") < names.index("Ask for a connection")
+    after = jobs["devkit"]["steps"][names.index("Prepare the DevKit"):]
+    assert not [step for step in after if "checkout" in step.get("uses", "")]
+    assert jobs["devkit"]["steps"][names.index("Prepare the DevKit")]["timeout-minutes"] == "${{ inputs.setup_minutes }}"

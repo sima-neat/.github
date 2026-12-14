@@ -434,6 +434,27 @@ def test_each_side_waits_for_the_other_by_its_real_name():
     assert jobs["prepared"]["steps"][-1]["env"]["PEER_JOB"] == jobs["devkit"]["name"]
 
 
+def test_outputs_are_the_names_that_were_uploaded():
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    outputs = workflow[True]["workflow_call"]["outputs"]  # YAML reads the key `on` as true.
+    names = set()
+    for side, files in (("gpu", "artifact_path"), ("devkit", "devkit_artifact_path")):
+        job = workflow["jobs"][side]
+        (upload,) = [step for step in job["steps"] if step.get("id") == "artifact"]
+        assert upload["if"] == f"always() && inputs.{files} != ''" and upload["with"]["path"] == f"${{{{ inputs.{files} }}}}"
+        assert upload["with"]["name"] == "${{ env.RESULT }}" and "github.run_attempt" in job["env"]["RESULT"]
+        assert job["outputs"]["artifact"] == "${{ steps.artifact.outputs.artifact-id && env.RESULT || '' }}"
+        assert outputs[f"{side}_artifact"]["value"] == f"${{{{ jobs.{side}.outputs.artifact }}}}"
+        names.add(job["env"]["RESULT"])
+    assert len(names) == 2
+
+
+def test_only_the_devkit_job_uses_the_callers_environment():
+    jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+    assert {name: job["environment"] for name, job in jobs.items() if "environment" in job} == {
+        "devkit": "${{ inputs.devkit_environment }}"}
+
+
 def test_the_gpu_machine_starts_only_after_the_setup():
     jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
     assert "prepared" in jobs["gpu"]["needs"] and "if" not in jobs["gpu"]

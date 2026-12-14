@@ -35,6 +35,7 @@ tolerate that.
 |---|---|---|
 | `devkit_setup` | none | Command that prepares the DevKit first, see below |
 | `setup_minutes` | `20` | Time limit for `devkit_setup`, at most 60 |
+| `devkit_environment` | none | GitHub environment of your repository for the DevKit job, see below |
 | `name` | `link` | Give each call in the same workflow run its own name |
 | `vulcan_env` | `staging` | `staging` or `production` |
 | `capacity` | `moderate` | GPU machine size, see [GPU profile](vulcan-runner-profiles.md#gpu-profile) |
@@ -46,6 +47,10 @@ tolerate that.
 | `devkit_artifact_path` | none | Files on the DevKit to upload, also after a failure |
 
 In a public repository, anyone signed in to GitHub can download the uploaded files.
+
+The outputs `gpu_artifact` and `devkit_artifact` are the names of those uploads, or empty if
+nothing was uploaded. Use them in a later job instead of building the names, which change when
+a job runs again. Give that job `if: ${{ !cancelled() }}` to run it after a failure too.
 
 ## Preparing the DevKit
 
@@ -60,6 +65,9 @@ Only `devkit_setup` gets credentials:
 - **OIDC.** Grant `id-token: write` in the calling job. The setup then finds
   `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, and can exchange them
   for AWS credentials. Callers that do not need this grant nothing more than before.
+- **`devkit_environment`.** Many AWS roles trust only jobs in a certain GitHub environment. Name
+  it here, such as `staging`, and the OIDC token says `repo:<your repository>:environment:staging`.
+  The environment's own rules, such as required reviewers, then apply to the DevKit job.
 
 Grant nothing else: the setup gets every permission of the calling job. Do not write credentials
 to the checkout or to `GITHUB_ENV`, where `devkit_command` would find them. A DevKit is shared

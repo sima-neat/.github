@@ -15,6 +15,11 @@ on:
         required: false
         default: 20
         type: number
+      devkit_environment:
+        description: Optional GitHub environment of the calling repository for the DevKit job. AWS roles may ask for it.
+        required: false
+        default: ""
+        type: string
       devkit_command:
         description: Command on the DevKit. It must serve TCP on POLICY_HOST:POLICY_PORT until the GPU side is done with it.
         required: true
@@ -68,6 +73,14 @@ on:
         required: false
         default: ""
         type: string
+
+    outputs:
+      gpu_artifact:
+        description: Name of the artifact with artifact_path. Empty if there was nothing to upload.
+        value: ${{ jobs.gpu.outputs.artifact }}
+      devkit_artifact:
+        description: Name of the artifact with devkit_artifact_path. Empty if there was nothing to upload.
+        value: ${{ jobs.devkit.outputs.artifact }}
 
 # The caller must grant `actions: read` and `contents: read`. Only the DevKit job declares no
 # permissions here, so it gets what the caller grants: asking for `id-token: write` in this
@@ -155,9 +168,13 @@ jobs:
     needs: resolve
     runs-on: ${{ fromJSON(needs.resolve.outputs.devkit) }}
     timeout-minutes: ${{ fromJSON(needs.resolve.outputs.devkit_minutes) }}
+    environment: ${{ inputs.devkit_environment }}
+    outputs:
+      artifact: ${{ steps.artifact.outputs.artifact-id && env.RESULT || '' }}
     env:
       PEER_JOB: GPU side (${{ inputs.name }})
       CLEANUP_MINUTES: ${{ needs.resolve.outputs.cleanup_minutes }}
+      RESULT: devkit-link-${{ inputs.name }}-devkit-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -205,10 +222,11 @@ jobs:
         run: >-
           exec python3 .vulcan-devkit-link/scripts/devkit_link.py run --role devkit
           --peer-job "${PEER_JOB}" --max-minutes "$((TIMEOUT_MINUTES + 10))"
-      - uses: actions/upload-artifact@v7
+      - id: artifact
+        uses: actions/upload-artifact@v7
         if: always() && inputs.devkit_artifact_path != ''
         with:
-          name: devkit-link-${{ inputs.name }}-devkit-${{ github.run_attempt }}
+          name: ${{ env.RESULT }}
           path: ${{ inputs.devkit_artifact_path }}
           if-no-files-found: warn
       - name: Remove the tunnel
@@ -251,9 +269,12 @@ jobs:
     permissions:
       actions: read
       contents: read
+    outputs:
+      artifact: ${{ steps.artifact.outputs.artifact-id && env.RESULT || '' }}
     env:
       PEER_JOB: DevKit side (${{ inputs.name }})
       CLEANUP_MINUTES: ${{ needs.resolve.outputs.cleanup_minutes }}
+      RESULT: devkit-link-${{ inputs.name }}-result-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -298,10 +319,11 @@ jobs:
         run: >-
           exec python3 .vulcan-devkit-link/scripts/devkit_link.py run --role gpu
           --peer-job "${PEER_JOB}" --max-minutes "${TIMEOUT_MINUTES}" --ready-seconds "${READY_SECONDS}"
-      - uses: actions/upload-artifact@v7
+      - id: artifact
+        uses: actions/upload-artifact@v7
         if: always() && inputs.artifact_path != ''
         with:
-          name: devkit-link-${{ inputs.name }}-result-${{ github.run_attempt }}
+          name: ${{ env.RESULT }}
           path: ${{ inputs.artifact_path }}
           if-no-files-found: warn
       - name: Remove the tunnel

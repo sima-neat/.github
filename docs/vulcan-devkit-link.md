@@ -85,6 +85,53 @@ sequenceDiagram
 
 Without `devkit_setup`, both machines start at the same time.
 
+## Components and where their code is
+
+This is how the parts of a robot evaluation fit together. Your own use may need only some of them.
+
+```mermaid
+flowchart LR
+    subgraph models["Repository: sima-neat/models"]
+        policy["<b>Policy</b><br/>models/‹model›/scripts/accuracy.py"]
+        host["<b>Simulator host</b><br/>tools/simulator_hosts"]
+    end
+    subgraph vulcan["Repository: sima-neat/vulcan"]
+        container["<b>Simulator image</b><br/>images/simulators/‹name›"]
+        ami["<b>GPU machine image (AMI)</b><br/>images/gpu-runner"]
+    end
+    subgraph github["Repository: sima-neat/.github"]
+        workflow["<b>Shared workflow and tunnel</b><br/>vulcan-devkit-link.yml<br/>scripts/devkit_link.py"]
+    end
+
+    subgraph devkit["DevKit"]
+        runpolicy["Policy server"]
+    end
+    subgraph gpu["GPU machine"]
+        subgraph box["Simulator container"]
+            runhost["Simulator host<br/>runs the episodes"]
+        end
+    end
+
+    policy -->|checked out| runpolicy
+    host -->|checked out, then mounted| runhost
+    container -->|downloaded| box
+    ami -->|machine starts from it| gpu
+    workflow -->|starts both commands,<br/>creates the tunnel| gpu
+    workflow --> devkit
+    runhost <==>|"private tunnel:<br/>images and actions"| runpolicy
+```
+
+| Component | Source | Owner |
+|---|---|---|
+| **GPU machine image (AMI):** NVIDIA driver, Docker and WireGuard tools | `images/gpu-runner` in `sima-neat/vulcan` (SiMa only) | Vulcan |
+| **Simulator image:** the simulator and its Python packages | `images/simulators` in `sima-neat/vulcan` (SiMa only) | Vulcan |
+| **Simulator host:** chooses and runs the episodes, and saves the results | `tools/simulator_hosts` in `sima-neat/models`, not published yet | Models team |
+| **Policy** on the DevKit | The model's `scripts/accuracy.py` in `sima-neat/models` | Models team |
+| **Shared workflow and tunnel** | This repository | Vulcan |
+
+The simulator host is not inside the simulator image. Each run takes it from a checkout of
+`sima-neat/models` and mounts it into the container.
+
 ## Rules for your commands
 
 **The server in `devkit_command`:**

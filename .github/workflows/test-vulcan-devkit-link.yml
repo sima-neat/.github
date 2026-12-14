@@ -1,0 +1,23 @@
+name: Test Vulcan DevKit link
+on:
+  pull_request:
+    paths: &paths
+      - .github/workflows/vulcan-devkit-link.yml
+      - .github/workflows/test-vulcan-devkit-link.yml
+      - scripts/devkit_link.py
+      - tests/test_devkit_link.py
+  push:
+    branches: [main]
+    paths: *paths
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11' # The version on the DevKits' Debian 12 base.
+      - run: python -m pip install pytest pyyaml
+      - run: python -m pytest -q tests/test_devkit_link.py

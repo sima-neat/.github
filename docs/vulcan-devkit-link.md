@@ -22,7 +22,8 @@ jobs:
 ## What you provide
 
 - **`devkit_command`** must accept TCP connections on `POLICY_HOST:POLICY_PORT` and keep
-  serving. The workflow stops it when the GPU job finishes. If it ends earlier, the job fails.
+  serving. The workflow stops it when the GPU job finishes. It may end by itself when the GPU
+  side no longer needs it; if it ends with an error, the job fails.
 - **`gpu_command`** starts once that server answers. Its exit code is the result.
 
 Both run in a checkout of your repository with `bash -eo pipefail`. `POLICY_HOST` and
@@ -32,6 +33,9 @@ tolerate that.
 
 | Input | Default | Purpose |
 |---|---|---|
+| `devkit_setup` | none | Command that prepares the DevKit first, see below |
+| `setup_minutes` | `20` | Time limit for `devkit_setup`, at most 60 |
+| `devkit_environment` | none | GitHub environment of your repository for the DevKit job, see below |
 | `name` | `link` | Give each call in the same workflow run its own name |
 | `vulcan_env` | `staging` | `staging` or `production` |
 | `capacity` | `moderate` | GPU machine size, see [GPU profile](vulcan-runner-profiles.md#gpu-profile) |
@@ -40,6 +44,43 @@ tolerate that.
 | `timeout_minutes` | `30` | Time limit for the commands, at most 75 |
 | `ready_seconds` | `300` | How long the server may take to start answering |
 | `artifact_path` | none | Files on the GPU machine to upload, also after a failure |
+| `devkit_artifact_path` | none | Files on the DevKit to upload, also after a failure |
+
+In a public repository, anyone signed in to GitHub can download the uploaded files.
+
+The outputs `gpu_artifact` and `devkit_artifact` are the names of those uploads, or empty if
+nothing was uploaded. Use them in a later job instead of building the names, which change when
+a job runs again. Give that job `if: ${{ !cancelled() }}` to run it after a failure too.
+
+## Preparing the DevKit
+
+Downloads and installation belong in `devkit_setup`. The GPU machine is requested only after it
+succeeds, so it costs nothing while the DevKit prepares. It runs in the same checkout and
+folder as `devkit_command`, so what it makes there is still there afterwards.
+
+Only `devkit_setup` gets credentials:
+
+- **`GH_TOKEN`** is the job's token. With the permissions below it can read this run's
+  artifacts through the GitHub API.
+- **OIDC.** Grant `id-token: write` in the calling job. The setup then finds
+  `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, and can exchange them
+  for AWS credentials. Callers that do not need this grant nothing more than before.
+- **`devkit_environment`.** Many AWS roles trust only jobs in a certain GitHub environment. Name
+  it here, such as `staging`, and the OIDC token says `repo:<your repository>:environment:staging`.
+  The environment's own rules, such as required reviewers, then apply to the DevKit job.
+
+Grant nothing else: the setup gets every permission of the calling job. Do not write credentials
+to the checkout or to `GITHUB_ENV`, where `devkit_command` would find them. A DevKit is shared
+and is not reset between jobs, so delete them when the setup is done.
+
+```yaml
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    with:
+      devkit_setup: tools/prepare_devkit.sh
+```
 
 ## Requirements
 
@@ -47,14 +88,17 @@ tolerate that.
   list, and always On-Demand here. A job from another repository waits without starting.
 - **DevKit.** Its runner needs passwordless `sudo`; the job says so if it is missing.
 - **Waiting.** Each side gives up after 15 minutes without the other. Each Vulcan environment
-  may run only one GPU machine at a time, so a busy pool can cause that.
+  may run only one GPU machine at a time, so a busy pool can cause that. Use
+  `max-parallel: 1` in a matrix.
 
 ## When something goes wrong
 
 | What happens | Result |
 |---|---|
 | `gpu_command` fails | The GPU job fails. The DevKit job stops its server and passes |
-| `devkit_command` ends early | Both jobs fail, and the GPU machine is released |
+| `devkit_setup` fails or takes too long | The DevKit job fails, and no GPU machine is started |
+| `devkit_command` ends with an error | Both jobs fail, and the GPU machine is released |
+| `devkit_command` ends without an error | The DevKit job keeps the connection until the GPU job finishes |
 | Either machine is lost | The other notices after about four minutes and fails |
 | The time limit is reached, or the run is cancelled | Both commands are stopped |
 
@@ -74,7 +118,8 @@ between jobs.
 Each machine makes its own WireGuard key for every run, and private keys never leave it. The
 jobs exchange public keys as artifacts, which others can download in a public repository.
 The GPU machine's address is therefore encrypted with a one-time key from the DevKit, and
-the workflow does not print it. The job token is not passed to your commands.
+the workflow does not print it. The job token and OIDC variables are not passed to
+`devkit_command` and `gpu_command`.
 
 The policy connection itself has no login. Serve only on `POLICY_HOST`, never on `0.0.0.0`.
 

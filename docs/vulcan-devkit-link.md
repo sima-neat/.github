@@ -40,7 +40,7 @@ tolerate that.
 | `vulcan_env` | `staging` | `staging` or `production` |
 | `capacity` | `moderate` | GPU machine size, see [GPU profile](vulcan-runner-profiles.md#gpu-profile) |
 | `devkit_labels` | `["modalix-som-16gig"]` | Extra labels the DevKit must have, such as a firmware version |
-| `image` | none | Container image to download first. `gpu_command` gets it as `IMAGE` |
+| `image` | none | Container image to download first, see [Images](#images). `gpu_command` gets it as `IMAGE` |
 | `timeout_minutes` | `30` | Time limit for the commands, at most 75 |
 | `ready_seconds` | `300` | How long the server may take to start answering |
 | `artifact_path` | none | Files on the GPU machine to upload, also after a failure |
@@ -51,6 +51,36 @@ In a public repository, anyone signed in to GitHub can download the uploaded fil
 The outputs `gpu_artifact` and `devkit_artifact` are the names of those uploads, or empty if
 nothing was uploaded. Use them in a later job instead of building the names, which change when
 a job runs again. Give that job `if: ${{ !cancelled() }}` to run it after a failure too.
+
+## Images
+
+`image` is downloaded to the GPU machine before `gpu_command` starts. Without it, `gpu_command`
+runs directly on the machine.
+
+Vulcan publishes these simulator images. Choose the one that matches your policy; the two LIBERO
+images follow different evaluation protocols and are not interchangeable.
+
+| Image | Simulator | Policies |
+|---|---|---|
+| `libero-lerobot` | LIBERO, as LeRobot runs it | SmolVLA, π0.5 |
+| `libero-groot` | LIBERO, as Isaac-GR00T runs it | GR00T N1.7 |
+| `robocasa-groot` | RoboCasa, as Isaac-GR00T runs it | GR00T N1.6 |
+
+They have been tested on the GPU machines, but not yet with a DevKit. Their full names, and how
+to run each one, are in
+[`images/simulators`](https://github.com/sima-neat/vulcan/tree/develop/images/simulators)
+(SiMa only).
+
+| Image from | Supported |
+|---|---|
+| Vulcan's registry | Yes. The GPU machines are already signed in |
+| A public registry | Yes |
+| Another private registry, such as private GitHub packages | No. The workflow cannot sign in to it |
+
+Your own image must be built for `linux/amd64`. To render on the GPU, it also needs
+`NVIDIA_DRIVER_CAPABILITIES` to include `graphics`, and `--runtime=nvidia --gpus all`.
+
+Name an image by its digest (`@sha256:…`), so that every run uses the same one.
 
 ## Preparing the DevKit
 

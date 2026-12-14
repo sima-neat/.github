@@ -37,7 +37,8 @@ jobs:
       image: <registry>/<name>@sha256:<digest>
       gpu_command: |
         docker run --rm --init --runtime=nvidia --gpus all --network host \
-          -e POLICY_HOST -e POLICY_PORT "$IMAGE" python my_simulation.py
+          -e POLICY_HOST -e POLICY_PORT -v "$PWD:/repo:ro" \
+          "$IMAGE" python /repo/my_simulation.py
 ```
 
 Then replace three things:
@@ -48,7 +49,10 @@ Then replace three things:
 
 The run passes if `gpu_command` succeeds.
 
-Both commands start in a checkout of your repository. The workflow sets these variables:
+Both commands start in a checkout of your repository. The container does not see that checkout by
+itself: `-v "$PWD:/repo:ro"` makes it available as `/repo`.
+
+The workflow sets these variables:
 
 | Variable | Meaning |
 |---|---|
@@ -105,6 +109,7 @@ Your policy server must:
 Your `docker run` command must:
 
 - **Use `--network host`.** Without it, the container cannot reach the DevKit.
+- **Mount the files it needs,** with `-v`. Without it, the container has only what is in its image.
 - **Use `--rm --init`, and stay in the foreground.** Otherwise the container can keep running
   after the workflow tries to stop it.
 
@@ -188,7 +193,16 @@ Give the path of the files to save:
 | The GPU machine | `artifact_path` | `gpu_artifact` |
 | The DevKit | `devkit_artifact_path` | `devkit_artifact` |
 
-The workflow saves them even if the run fails. In a public repository, anyone signed in to GitHub
+Files that a container writes are lost when it ends, unless they are in a mounted folder:
+
+```yaml
+      gpu_command: |
+        install -d -m 0777 out # The container may run as another user.
+        docker run … -v "$PWD/out:/out" "$IMAGE" python /repo/my_simulation.py --output /out
+      artifact_path: out
+```
+
+The workflow saves the files even if the run fails. In a public repository, anyone signed in to GitHub
 can download them.
 
 The output holds the name of the saved artifact. Use it to get the files in a later job:
@@ -298,7 +312,7 @@ flowchart LR
 | Machine image (AMI) | Contains the NVIDIA driver, Docker and the tunnel software | Vulcan team |
 | This workflow | Starts both commands and manages the tunnel | Vulcan team |
 
-The evaluation program is not inside the container image. Each run takes it from a checkout of
+The evaluation program is not inside the container image. Each run mounts it from a checkout of
 `sima-neat/models`. It is not published there yet.
 
 ## Changing this workflow

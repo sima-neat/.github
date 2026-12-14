@@ -14,7 +14,7 @@ jobs:
     with:
       devkit_command: python3 serve_policy.py --host "$POLICY_HOST" --port "$POLICY_PORT"
       gpu_command: |
-        docker run --rm --runtime=nvidia --gpus all --network host \
+        docker run --rm --init --runtime=nvidia --gpus all --network host \
           -e POLICY_HOST -e POLICY_PORT "$IMAGE" python evaluate.py
       image: <registry>/<image>@sha256:<digest>
 ```
@@ -58,9 +58,10 @@ tolerate that.
 | Either machine is lost | The other notices after about four minutes and fails |
 | The time limit is reached, or the run is cancelled | Both commands are stopped |
 
-Commands get a termination signal and are killed 5 seconds later. That includes processes
-started with `sudo`, but not containers: run those in the foreground with `--rm`, and name
-and stop the ones you start in the background. DevKits are shared and are not reset between jobs.
+Commands get a termination signal and are killed 5 seconds later, including processes
+started with `sudo`. Run containers in the foreground with `--rm --init`; without `--init`,
+a container can ignore the signal and keep running. DevKits are shared and are not reset
+between jobs.
 
 ## What the tunnel allows
 

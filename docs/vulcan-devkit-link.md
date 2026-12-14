@@ -26,6 +26,8 @@ jobs:
       contents: read
     uses: sima-neat/.github/.github/workflows/vulcan-devkit-link.yml@main
     with:
+      vulcan_env: production # Both machines. The default is staging.
+
       # On the DevKit: start your policy server.
       devkit_command: python3 serve_policy.py --host "$POLICY_HOST" --port "$POLICY_PORT"
 
@@ -47,14 +49,38 @@ Both commands run in a checkout of your repository.
 
 ## What happens in a run
 
-| Step | DevKit | GPU machine |
-|---|---|---|
-| 1 | Runs your `devkit_setup`, if you gave one | Not started yet |
-| 2 | Asks for a connection | Starts, and downloads your `image` |
-| 3 | Connects to the tunnel | Opens the tunnel |
-| 4 | Runs your `devkit_command` | Waits until your server answers |
-| 5 | Keeps serving | Runs your `gpu_command` |
-| 6 | Stops your server, removes the tunnel | Removes the tunnel |
+The steps marked **You** are your commands. The workflow does the rest.
+
+```mermaid
+sequenceDiagram
+    participant H as GitHub
+    participant D as DevKit
+    participant G as GPU machine
+
+    H->>D: Start the job
+    Note over D: You: devkit_setup<br/>(optional)
+    D->>H: Ask for a connection
+    H->>G: Start the machine
+    Note over G: Download your image
+    G->>H: Its address, encrypted
+    H->>D: Pass it on
+    D->>G: Connect the tunnel
+
+    rect rgba(120, 160, 220, 0.2)
+        Note over D,G: Private tunnel, directly<br/>between the two machines
+        Note over D: You: devkit_command<br/>starts the policy server
+        G->>D: Is the server ready?
+        D-->>G: Yes
+        Note over G: You: gpu_command<br/>starts the simulator
+        loop Until the simulator is done
+            G->>D: Camera images and robot state
+            D-->>G: Actions
+        end
+    end
+
+    G->>H: Result: exit code of gpu_command
+    Note over D,G: Stop the server, save your files,<br/>remove the tunnel
+```
 
 Without `devkit_setup`, both machines start at the same time.
 
@@ -130,7 +156,7 @@ not have it.
       contents: read
       id-token: write # Lets the setup ask for an OIDC token.
     with:
-      devkit_environment: staging # The GitHub environment that the AWS role trusts.
+      devkit_environment: production # The GitHub environment that the AWS role trusts.
 ```
 
 The setup can then use `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN` to get

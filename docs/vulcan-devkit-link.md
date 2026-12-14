@@ -1,8 +1,24 @@
-# Connecting a GPU runner to a DevKit
+# Connecting a GPU machine to a DevKit
 
-`vulcan-devkit-link.yml` runs one command on a Vulcan GPU runner and one on a Modalix
-DevKit, at the same time and connected by a private tunnel. For example, the GPU machine
-runs a robot simulator and the DevKit runs the policy that controls it.
+The workflow `vulcan-devkit-link.yml` runs one program on a GPU machine and one on a Modalix
+DevKit, and connects them.
+
+It is mostly used to test robot policies. A policy is the model that controls a robot. The policy
+runs on the DevKit, and a simulated robot runs on the GPU machine.
+
+You write one command for each machine. The workflow starts the machines, connects them through a
+private tunnel, runs your commands, and removes the tunnel at the end.
+
+## Before you start
+
+- **Check that your repository may use GPU machines.** Today, only `sima-neat/models` and
+  `sima-neat/vulcan` may. In any other repository, the job waits and never starts.
+- **Make your policy a server.** The GPU machine connects to the DevKit, never the other way
+  around.
+
+## Quick start
+
+Add this job to a workflow in your repository:
 
 ```yaml
 jobs:
@@ -12,120 +28,298 @@ jobs:
       contents: read
     uses: sima-neat/.github/.github/workflows/vulcan-devkit-link.yml@main
     with:
-      devkit_command: python3 serve_policy.py --host "$POLICY_HOST" --port "$POLICY_PORT"
+      vulcan_env: production # The default is staging.
+
+      # On the DevKit: start your policy server.
+      devkit_command: python3 my_policy_server.py --host "$POLICY_HOST" --port "$POLICY_PORT"
+
+      # On the GPU machine: run the simulator in a container.
+      image: <registry>/<name>@sha256:<digest>
       gpu_command: |
         docker run --rm --init --runtime=nvidia --gpus all --network host \
-          -e POLICY_HOST -e POLICY_PORT "$IMAGE" python evaluate.py
-      image: <registry>/<image>@sha256:<digest>
+          -e POLICY_HOST -e POLICY_PORT -v "$PWD:/repo:ro" \
+          "$IMAGE" python /repo/my_simulation.py
 ```
 
-## What you provide
+Then replace three things:
 
-- **`devkit_command`** must accept TCP connections on `POLICY_HOST:POLICY_PORT` and keep
-  serving. The workflow stops it when the GPU job finishes. It may end by itself when the GPU
-  side no longer needs it; if it ends with an error, the job fails.
-- **`gpu_command`** starts once that server answers. Its exit code is the result.
+1. `my_policy_server.py` with your policy server.
+2. `my_simulation.py` with the program that runs your simulation.
+3. `image` with a [container image](#choosing-a-container-image) that has your simulator.
 
-Both run in a checkout of your repository with `bash -eo pipefail`. `POLICY_HOST` and
-`POLICY_PORT` are the same on both machines. To check whether your server is ready, the
-workflow opens a connection and closes it without sending anything, so the server must
-tolerate that.
+The run passes if `gpu_command` succeeds.
 
-| Input | Default | Purpose |
+Both commands start in a checkout of your repository. The container does not see that checkout by
+itself: `-v "$PWD:/repo:ro"` makes it available as `/repo`.
+
+The workflow sets these variables:
+
+| Variable | Meaning |
+|---|---|
+| `POLICY_HOST`, `POLICY_PORT` | The address of the policy server. It is the same on both machines |
+| `IMAGE` | The container image from `image`. Only on the GPU machine |
+
+## What happens in a run
+
+Boxes that start with "Your" are the commands you wrote. The workflow does the rest.
+
+```mermaid
+sequenceDiagram
+    participant H as GitHub
+    participant D as DevKit
+    participant G as GPU machine
+
+    H->>D: Start the job
+    Note over D: Your devkit_setup<br/>(optional)
+    D->>H: Ask for a GPU machine
+    H->>G: Start the machine
+    Note over G: Download the<br/>container image
+    G->>H: Send its encrypted address
+    H->>D: Pass on the address
+    D->>G: Open the tunnel
+
+    rect rgba(120, 160, 220, 0.2)
+        Note over D,G: Private tunnel, directly<br/>between the two machines
+        Note over D: Your devkit_command<br/>starts the policy server
+        G->>D: Is the server ready?
+        D-->>G: Yes
+        Note over G: Your gpu_command<br/>starts the simulation
+        loop Until the simulation ends
+            G->>D: Camera pictures, robot state
+            D-->>G: Actions for the robot
+        end
+    end
+
+    G->>H: Report the result
+    Note over D,G: Stop the server, save files,<br/>remove the tunnel
+```
+
+Without `devkit_setup`, both machines start at the same time.
+
+## Rules for your commands
+
+Your policy server must:
+
+- **Listen only on `POLICY_HOST`,** never on `0.0.0.0`. The connection has no login.
+- **Ignore empty connections.** To check that the server is ready, the workflow connects and
+  disconnects without sending anything.
+- **Keep running until the simulation ends.** The workflow then stops it. The server may also
+  stop by itself at the end, if it stops without an error.
+
+Your `docker run` command must:
+
+- **Use `--network host`.** Without it, the container cannot reach the DevKit.
+- **Mount the files it needs,** with `-v`. Without it, the container has only what is in its image.
+- **Use `--rm --init`, and stay in the foreground.** Otherwise the container can keep running
+  after the workflow tries to stop it.
+
+## Choosing a container image
+
+For a robot simulation, use one of these. Choose by policy:
+
+| Policy | Container image | Simulator |
 |---|---|---|
-| `devkit_setup` | none | Command that prepares the DevKit first, see below |
-| `setup_minutes` | `20` | Time limit for `devkit_setup`, at most 60 |
-| `devkit_environment` | none | GitHub environment of your repository for the DevKit job, see below |
-| `name` | `link` | Give each call in the same workflow run its own name |
-| `vulcan_env` | `staging` | `staging` or `production` |
-| `capacity` | `moderate` | GPU machine size, see [GPU profile](vulcan-runner-profiles.md#gpu-profile) |
-| `devkit_labels` | `["modalix-som-16gig"]` | Extra labels the DevKit must have, such as a firmware version |
-| `image` | none | Container image to download first. `gpu_command` gets it as `IMAGE` |
-| `timeout_minutes` | `30` | Time limit for the commands, at most 75 |
-| `ready_seconds` | `300` | How long the server may take to start answering |
-| `artifact_path` | none | Files on the GPU machine to upload, also after a failure |
-| `devkit_artifact_path` | none | Files on the DevKit to upload, also after a failure |
+| SmolVLA, π0.5 | `libero-lerobot` | LIBERO, as LeRobot runs it |
+| GR00T N1.7 | `libero-groot` | LIBERO, as Isaac-GR00T runs it |
+| GR00T N1.6 | `robocasa-groot` | RoboCasa, as Isaac-GR00T runs it |
 
-In a public repository, anyone signed in to GitHub can download the uploaded files.
+The two LIBERO images give different results, so do not swap them.
 
-The outputs `gpu_artifact` and `devkit_artifact` are the names of those uploads, or empty if
-nothing was uploaded. Use them in a later job instead of building the names, which change when
-a job runs again. Give that job `if: ${{ !cancelled() }}` to run it after a failure too.
+Find the full names and instructions in
+[`images/simulators`](https://github.com/sima-neat/vulcan/tree/develop/images/simulators) (SiMa
+only).
+
+To use your own container image:
+
+- Build it for `linux/amd64`.
+- Put it in Vulcan's registry or a public one. The workflow cannot sign in anywhere else.
+- If it draws on the GPU, set `NVIDIA_DRIVER_CAPABILITIES` to include `graphics`.
+
+Always give the digest (`@sha256:…`), so that every run uses the same version.
+
+If you do not need a container, leave out `image`. `gpu_command` then runs directly on the
+machine.
 
 ## Preparing the DevKit
 
-Downloads and installation belong in `devkit_setup`. The GPU machine is requested only after it
-succeeds, so it costs nothing while the DevKit prepares. It runs in the same checkout and
-folder as `devkit_command`, so what it makes there is still there afterwards.
+If the DevKit must download or install something first, do it in `devkit_setup`:
 
-Only `devkit_setup` gets credentials:
+```yaml
+    with:
+      devkit_setup: ./my_setup.sh # Your own script.
+      setup_minutes: 20
+```
 
-- **`GH_TOKEN`** is the job's token. With the permissions below it can read this run's
-  artifacts through the GitHub API.
-- **OIDC.** Grant `id-token: write` in the calling job. The setup then finds
-  `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, and can exchange them
-  for AWS credentials. Callers that do not need this grant nothing more than before.
-- **`devkit_environment`.** Many AWS roles trust only jobs in a certain GitHub environment. Name
-  it here, such as `staging`, and the OIDC token says `repo:<your repository>:environment:staging`.
-  The environment's own rules, such as required reviewers, then apply to the DevKit job.
+The GPU machine costs money, and it starts only after the setup succeeds.
 
-Grant nothing else: the setup gets every permission of the calling job. Do not write credentials
-to the checkout or to `GITHUB_ENV`, where `devkit_command` would find them. A DevKit is shared
-and is not reset between jobs, so delete them when the setup is done.
+The setup runs in the same folder as `devkit_command`, so `devkit_command` finds the files it
+made. DevKits are shared and are not cleaned between jobs. Delete anything the next user should
+not see.
+
+### Using credentials in the setup
+
+Only `devkit_setup` gets credentials. The other two commands never do.
+
+**Files from an earlier job in the same run:** download them through the GitHub API, with the
+token in `GH_TOKEN`. The `gh` program may be missing on a DevKit.
+
+**AWS:** add these two lines to the job:
 
 ```yaml
     permissions:
       actions: read
       contents: read
-      id-token: write
+      id-token: write # 1. Lets the setup prove to AWS which job it is.
     with:
-      devkit_setup: tools/prepare_devkit.sh
+      devkit_environment: production # 2. The GitHub environment that your AWS role trusts.
 ```
 
-## Requirements
+The setup can then get a GitHub OIDC token, using `ACTIONS_ID_TOKEN_REQUEST_URL` and
+`ACTIONS_ID_TOKEN_REQUEST_TOKEN`, and exchange it for AWS credentials. If your AWS role does not
+ask for an environment, leave out line 2.
 
-- **Repository access.** GPU runners accept jobs only from repositories on Vulcan's allow
-  list, and always On-Demand here. A job from another repository waits without starting.
-- **DevKit.** Its runner needs passwordless `sudo`; the job says so if it is missing.
-- **Waiting.** Each side gives up after 15 minutes without the other. Each Vulcan environment
-  may run only one GPU machine at a time, so a busy pool can cause that. Use
-  `max-parallel: 1` in a matrix.
+To keep credentials safe:
+
+- Do not add other permissions to the job. The setup gets all of them.
+- Do not save credentials in the checkout or in `GITHUB_ENV`. `devkit_command` could read them.
+- Delete them at the end of the setup.
+
+## Saving files
+
+Give the path of the files to save:
+
+| To save files from | Set | Then use this output |
+|---|---|---|
+| The GPU machine | `artifact_path` | `gpu_artifact` |
+| The DevKit | `devkit_artifact_path` | `devkit_artifact` |
+
+Files that a container writes are lost when it ends, unless they are in a mounted folder:
+
+```yaml
+      gpu_command: |
+        install -d -m 0777 out # The container may run as another user.
+        docker run … -v "$PWD/out:/out" "$IMAGE" python /repo/my_simulation.py --output /out
+      artifact_path: out
+```
+
+The workflow saves the files even if the run fails. In a public repository, anyone signed in to GitHub
+can download them.
+
+The output holds the name of the saved artifact. Use it to get the files in a later job:
+
+```yaml
+  report:
+    needs: simulate
+    if: ${{ !cancelled() }} # Also run after a failure.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        if: needs.simulate.outputs.gpu_artifact != '' # Empty if nothing was saved.
+        with:
+          name: ${{ needs.simulate.outputs.gpu_artifact }}
+```
+
+## All inputs
+
+Only `devkit_command` and `gpu_command` are required.
+
+| Input | Default | Purpose |
+|---|---|---|
+| `devkit_command` | | Starts the policy server on the DevKit |
+| `gpu_command` | | Runs the simulation on the GPU machine |
+| `image` | none | Container image for `gpu_command` |
+| `devkit_setup` | none | Prepares the DevKit |
+| `devkit_environment` | none | GitHub environment of the DevKit job |
+| `artifact_path` | none | Files to save from the GPU machine |
+| `devkit_artifact_path` | none | Files to save from the DevKit |
+| **Time limits** | | |
+| `timeout_minutes` | `30` | For `gpu_command`, including the wait for the policy server. At most 75 |
+| `ready_seconds` | `300` | For the policy server to start |
+| `setup_minutes` | `20` | For `devkit_setup`. At most 60 |
+| **Machines** | | |
+| `vulcan_env` | `staging` | `staging` or `production`, for both machines |
+| `capacity` | `moderate` | Size of the GPU machine, see [GPU profile](vulcan-runner-profiles.md#gpu-profile) |
+| `devkit_labels` | `["modalix-som-16gig"]` | Labels the DevKit must have, such as its memory size |
+| `name` | `link` | A different name for each call, if one workflow calls this more than once |
 
 ## When something goes wrong
 
-| What happens | Result |
-|---|---|
-| `gpu_command` fails | The GPU job fails. The DevKit job stops its server and passes |
-| `devkit_setup` fails or takes too long | The DevKit job fails, and no GPU machine is started |
-| `devkit_command` ends with an error | Both jobs fail, and the GPU machine is released |
-| `devkit_command` ends without an error | The DevKit job keeps the connection until the GPU job finishes |
-| Either machine is lost | The other notices after about four minutes and fails |
-| The time limit is reached, or the run is cancelled | Both commands are stopped |
+| What you see | Cause | What to do |
+|---|---|---|
+| The GPU job never starts | Another job is using the GPU machine. There is one in each environment | Wait |
+| | Your repository may not use GPU machines | See [Before you start](#before-you-start) |
+| `did not connect within … seconds` | One machine was busy for too long | Run it again. In a matrix, set `max-parallel: 1` |
+| `has no passwordless sudo` | This DevKit cannot open a tunnel | Tell the Vulcan team |
+| `The policy server did not answer` | The server started too slowly, or does not listen on `POLICY_HOST` | Read the DevKit job's log. If it was only slow, raise `ready_seconds` |
+| `The DevKit command ended with code …` | The policy server failed | Read the DevKit job's log |
+| The GPU job is skipped | `devkit_setup` failed or took too long | Read the DevKit job's log |
+| `The connection to the other machine was lost` | One machine disappeared | Run it again |
+| `The time limit was reached` | `gpu_command` took too long | Raise `timeout_minutes`, or split the work into several runs |
 
-Commands get a termination signal and are killed 5 seconds later, including processes
-started with `sudo`. Run containers in the foreground with `--rm --init`; without `--init`,
-a container can ignore the signal and keep running. DevKits are shared and are not reset
-between jobs.
+If `gpu_command` fails, only the GPU job is marked as failed. The DevKit job still passes.
 
-## What the tunnel allows
+## Security
 
-- The GPU machine can reach only the policy port on the DevKit. The DevKit cannot open
-  connections to the GPU machine, and neither machine forwards traffic to its own network.
-- Bandwidth is limited to 100 Mbit/s, to protect the lab's uplink.
-- The tunnel and its keys are removed at the end of both jobs. If a job is killed first, a
-  timer on the machine removes them, and so does the next run on that machine.
+- **Private:** only the GPU machine can reach the policy server. Neither machine can reach the
+  other one's network.
+- **New keys for each run:** the workflow deletes the tunnel and its keys at the end. If a job is
+  killed first, a timer on the machine deletes them.
+- **Hidden address:** the GPU machine's address is encrypted before it is sent, and is never
+  printed.
+- **Limited speed:** 100 Mbit/s, to protect the lab's internet connection.
 
-Each machine makes its own WireGuard key for every run, and private keys never leave it. The
-jobs exchange public keys as artifacts, which others can download in a public repository.
-The GPU machine's address is therefore encrypted with a one-time key from the DevKit, and
-the workflow does not print it. The job token and OIDC variables are not passed to
-`devkit_command` and `gpu_command`.
+## Where the code is
 
-The policy connection itself has no login. Serve only on `POLICY_HOST`, never on `0.0.0.0`.
+For a robot evaluation, the parts come from three repositories:
 
-## Changing it
+```mermaid
+flowchart LR
+    subgraph models["sima-neat/models"]
+        policy["<b>Policy server</b><br/>models/‹model›/scripts/accuracy.py"]
+        host["<b>Evaluation program</b><br/>tools/simulator_hosts"]
+    end
+    subgraph vulcan["sima-neat/vulcan"]
+        container["<b>Container image</b><br/>images/simulators/‹name›"]
+        ami["<b>Machine image (AMI)</b><br/>images/gpu-runner"]
+    end
+    subgraph github["sima-neat/.github"]
+        workflow["<b>This workflow</b><br/>vulcan-devkit-link.yml<br/>scripts/devkit_link.py"]
+    end
 
-The workflow checks out `scripts/devkit_link.py` from its own commit, so pinning the
-workflow also pins the script. Run `python -m pytest tests/test_devkit_link.py` after a change,
-and test on real machines from a branch: call the workflow at that branch from a repository
-that may use GPU runners.
+    subgraph devkit["DevKit"]
+        runpolicy["Policy server"]
+    end
+    subgraph gpu["GPU machine"]
+        subgraph box["Container"]
+            runhost["Evaluation program<br/>and simulator"]
+        end
+    end
+
+    policy -->|checked out| runpolicy
+    host -->|checked out| runhost
+    container -->|downloaded| box
+    ami -->|starts the machine| gpu
+    workflow -->|runs the commands,<br/>opens the tunnel| gpu
+    workflow --> devkit
+    runhost <==>|tunnel| runpolicy
+```
+
+| Part | What it does | Owner |
+|---|---|---|
+| Policy server | Runs the compiled model on the DevKit | Models team |
+| Evaluation program | Chooses the simulated tasks, runs them, and saves the results | Models team |
+| Container image | Contains the simulator and its Python packages | Vulcan team |
+| Machine image (AMI) | Contains the NVIDIA driver, Docker and the tunnel software | Vulcan team |
+| This workflow | Starts both commands and manages the tunnel | Vulcan team |
+
+The evaluation program is not inside the container image. Each run mounts it from a checkout of
+`sima-neat/models`. It is not published there yet.
+
+## Changing this workflow
+
+1. Change `vulcan-devkit-link.yml` or `scripts/devkit_link.py` on a branch.
+2. Run `python -m pytest tests/test_devkit_link.py`.
+3. Test on real machines: in a repository that may use GPU machines, call the workflow with your
+   branch name instead of `@main`.
+
+A caller that pins the workflow to a commit also gets the script from that commit.

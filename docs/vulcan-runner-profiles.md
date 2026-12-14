@@ -148,3 +148,5 @@ Callers should resolve `capacity` from a schema-validated model resource
 request before invoking the GPU job. The model owns minimum GPU/host memory and
 storage requirements; Vulcan owns the mapping from capacity labels to approved
 EC2 pools. Do not put raw EC2 instance types in model configuration.
+
+To connect a GPU job to a Modalix DevKit, use [`vulcan-devkit-link.yml`](vulcan-devkit-link.md).

@@ -1,0 +1,237 @@
+name: vulcan-devkit-link
+
+# Runs one command on a GPU runner and one on a DevKit, connected by a private tunnel.
+# See docs/vulcan-devkit-link.md.
+on:
+  workflow_call:
+    inputs:
+      devkit_command:
+        description: Command on the DevKit. It must serve TCP on POLICY_HOST:POLICY_PORT until it is stopped.
+        required: true
+        type: string
+      gpu_command:
+        description: Command on the GPU machine. It starts once the DevKit's server answers, and decides the result.
+        required: true
+        type: string
+      name:
+        description: Short name. Give each call in one workflow run its own.
+        required: false
+        default: link
+        type: string
+      vulcan_env:
+        description: "Vulcan environment: staging or production."
+        required: false
+        default: staging
+        type: string
+      capacity:
+        description: Vulcan GPU capacity label.
+        required: false
+        default: moderate
+        type: string
+      devkit_labels:
+        description: JSON array of extra runner labels the DevKit must have, such as firmware.
+        required: false
+        default: '["modalix-som-16gig"]'
+        type: string
+      image:
+        description: Optional container image to download on the GPU machine first. gpu_command gets it as IMAGE.
+        required: false
+        default: ""
+        type: string
+      timeout_minutes:
+        description: Time limit for the commands, from 1 to 75.
+        required: false
+        default: 30
+        type: number
+      ready_seconds:
+        description: How long the DevKit's server may take to start answering.
+        required: false
+        default: 300
+        type: number
+      artifact_path:
+        description: Optional path or glob on the GPU machine to upload as an artifact, also after a failure.
+        required: false
+        default: ""
+        type: string
+
+# The caller must grant these too.
+permissions:
+  actions: read
+  contents: read
+
+env:
+  REQUEST: devkit-link-${{ inputs.name }}-request-${{ github.run_attempt }}
+  OFFER: devkit-link-${{ inputs.name }}-offer-${{ github.run_attempt }}
+
+defaults:
+  run:
+    shell: bash # Also stops a step when a command before a pipe fails.
+
+jobs:
+  resolve:
+    name: Check inputs (${{ inputs.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      gpu: ${{ steps.resolve.outputs.gpu }}
+      devkit: ${{ steps.resolve.outputs.devkit }}
+      cleanup_minutes: ${{ steps.resolve.outputs.cleanup_minutes }}
+    steps:
+      - id: resolve
+        env:
+          NAME: ${{ inputs.name }}
+          VULCAN_ENV: ${{ inputs.vulcan_env }}
+          CAPACITY: ${{ inputs.capacity }}
+          DEVKIT_LABELS: ${{ inputs.devkit_labels }}
+          TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+
+          label = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+          name, environment = os.environ["NAME"], os.environ["VULCAN_ENV"]
+          capacity = os.environ["CAPACITY"]
+          if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", name):
+              raise SystemExit("name must be 1 to 40 lowercase letters, digits or hyphens")
+          if environment not in ("staging", "production"):
+              raise SystemExit("vulcan_env must be staging or production")
+          if not label.fullmatch(capacity):
+              raise SystemExit("capacity is not a runner label")
+          try:
+              extra = json.loads(os.environ["DEVKIT_LABELS"])
+          except ValueError:
+              extra = None
+          if not isinstance(extra, list) or not all(isinstance(item, str) and label.fullmatch(item) for item in extra):
+              raise SystemExit("devkit_labels must be a JSON array of runner labels")
+          try:
+              minutes = float(os.environ["TIMEOUT_MINUTES"])
+          except ValueError:
+              minutes = 0
+          if not 1 <= minutes <= 75 or minutes != int(minutes):
+              raise SystemExit("timeout_minutes must be a whole number from 1 to 75")
+          outputs = {
+              # On-Demand, because losing a Spot machine would waste the DevKit's time too.
+              "gpu": json.dumps(["self-hosted", "linux", "amd64", f"vulcan-{environment}", "gpu", capacity, "runner-market-on-demand"]),
+              "devkit": json.dumps(["self-hosted", "Linux", "ARM64", "modalix", f"vulcan-{environment}", *extra]),
+              # The DevKit creates its keys first and may wait 15 minutes for the GPU machine.
+              "cleanup_minutes": str(int(minutes) + 30),
+          }
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.writelines(f"{key}={value}\n" for key, value in outputs.items())
+          PY
+
+  devkit:
+    name: DevKit side (${{ inputs.name }})
+    needs: resolve
+    runs-on: ${{ fromJSON(needs.resolve.outputs.devkit) }}
+    timeout-minutes: 110
+    env:
+      PEER_JOB: GPU side (${{ inputs.name }})
+      CLEANUP_MINUTES: ${{ needs.resolve.outputs.cleanup_minutes }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check out the tunnel scripts
+        uses: actions/checkout@v6
+        with:
+          repository: sima-neat/.github
+          ref: ${{ job.workflow_sha }}
+          path: .vulcan-devkit-link
+          persist-credentials: false
+      - name: Check that this DevKit can create a tunnel
+        run: sudo -n true || { echo "::error::The runner on ${RUNNER_NAME} has no passwordless sudo"; exit 1; }
+      - name: Ask for a connection
+        run: |
+          install -d -m 0700 "${RUNNER_TEMP}/devkit-link"
+          # shellcheck disable=SC2024  # The runner user owns this file.
+          sudo -n python3 .vulcan-devkit-link/scripts/devkit_link.py request --max-minutes "${CLEANUP_MINUTES}" \
+            >"${RUNNER_TEMP}/devkit-link/request.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.REQUEST }}
+          path: ${{ runner.temp }}/devkit-link/request.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Connect to the GPU machine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 .vulcan-devkit-link/scripts/devkit_link.py wait --artifact "${OFFER}" --peer-job "${PEER_JOB}" \
+            >"${RUNNER_TEMP}/devkit-link/offer.json"
+          sudo -n python3 .vulcan-devkit-link/scripts/devkit_link.py connect "${RUNNER_TEMP}/devkit-link/offer.json"
+      - name: Run the DevKit command
+        env:
+          GH_TOKEN: ${{ github.token }} # Not passed on to the command.
+          LINK_COMMAND: ${{ inputs.devkit_command }}
+          TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
+        run: >-
+          exec python3 .vulcan-devkit-link/scripts/devkit_link.py run --role devkit
+          --peer-job "${PEER_JOB}" --max-minutes "$((TIMEOUT_MINUTES + 10))"
+      - name: Remove the tunnel
+        if: always()
+        run: sudo -n python3 .vulcan-devkit-link/scripts/devkit_link.py stop
+
+  gpu:
+    name: GPU side (${{ inputs.name }})
+    needs: resolve
+    runs-on: ${{ fromJSON(needs.resolve.outputs.gpu) }}
+    timeout-minutes: 110
+    env:
+      PEER_JOB: DevKit side (${{ inputs.name }})
+      CLEANUP_MINUTES: ${{ needs.resolve.outputs.cleanup_minutes }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check out the tunnel scripts
+        uses: actions/checkout@v6
+        with:
+          repository: sima-neat/.github
+          ref: ${{ job.workflow_sha }}
+          path: .vulcan-devkit-link
+          persist-credentials: false
+      - name: Download the image
+        if: inputs.image != ''
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: docker pull --quiet "${IMAGE}"
+      - name: Start the tunnel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          install -d -m 0700 "${RUNNER_TEMP}/devkit-link"
+          python3 .vulcan-devkit-link/scripts/devkit_link.py wait --artifact "${REQUEST}" --peer-job "${PEER_JOB}" \
+            >"${RUNNER_TEMP}/devkit-link/request.json"
+          # shellcheck disable=SC2024  # The runner user owns this file.
+          sudo -n python3 .vulcan-devkit-link/scripts/devkit_link.py listen "${RUNNER_TEMP}/devkit-link/request.json" \
+            --max-minutes "${CLEANUP_MINUTES}" >"${RUNNER_TEMP}/devkit-link/offer.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.OFFER }}
+          path: ${{ runner.temp }}/devkit-link/offer.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait for the DevKit
+        run: sudo -n python3 .vulcan-devkit-link/scripts/devkit_link.py handshake
+      - name: Run the GPU command
+        env:
+          GH_TOKEN: ${{ github.token }} # Not passed on to the command.
+          LINK_COMMAND: ${{ inputs.gpu_command }}
+          IMAGE: ${{ inputs.image }}
+          TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
+          READY_SECONDS: ${{ inputs.ready_seconds }}
+        run: >-
+          exec python3 .vulcan-devkit-link/scripts/devkit_link.py run --role gpu
+          --peer-job "${PEER_JOB}" --max-minutes "${TIMEOUT_MINUTES}" --ready-seconds "${READY_SECONDS}"
+      - uses: actions/upload-artifact@v7
+        if: always() && inputs.artifact_path != ''
+        with:
+          name: devkit-link-${{ inputs.name }}-result-${{ github.run_attempt }}
+          path: ${{ inputs.artifact_path }}
+          if-no-files-found: warn
+      - name: Remove the tunnel
+        if: always()
+        run: sudo -n python3 .vulcan-devkit-link/scripts/devkit_link.py stop

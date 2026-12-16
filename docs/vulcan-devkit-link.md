@@ -126,10 +126,16 @@ anything else, such as ROS 2 topics or MAVLink, set `open_link: true`. Then:
 - **The tunnel carries no multicast,** so automatic discovery does not find the other machine.
   Name it instead. In ROS 2 Jazzy or later, set `ROS_STATIC_PEERS` to the other machine's address;
   in older versions, list it as a peer in your DDS configuration.
+- **Limit DDS to the tunnel, the `vlink0` interface.** Otherwise DDS also announces each machine's
+  other addresses, which the other side cannot reach, and discovery becomes slow or unreliable. In
+  Cyclone DDS, set the network interface to `vlink0`. In Fast DDS, allow only `GPU_HOST` or
+  `DEVKIT_HOST` in its interface allowlist.
 - **Use `--network host`** for the container, as above. Otherwise traffic from the DevKit cannot
   reach it.
-- **Speed is limited to 100 Mbit/s,** and packets are at most 1,420 bytes. Compress camera images:
-  raw 640×480 color at 30 frames per second needs about 220 Mbit/s.
+- **Speed is limited to 100 Mbit/s.** Traffic above that waits at most 50 ms, then is dropped. Larger UDP
+  messages are split into packets of up to 1,420 bytes and put back together, but if one packet is
+  dropped, the whole message is lost. Compress camera images: raw 640×480 color at 30 frames per
+  second needs about 220 Mbit/s.
 
 ```yaml
     with:

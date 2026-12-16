@@ -495,17 +495,17 @@ def test_the_gpu_machine_starts_only_after_the_setup():
 
 def test_both_sides_and_the_gpu_command_get_the_same_open_link_setting():
     workflow = yaml.safe_load(WORKFLOW.read_text())
-    assert workflow[True]["workflow_call"]["inputs"]["open_link"] == {
-        "description": workflow[True]["workflow_call"]["inputs"]["open_link"]["description"],
-        "required": False, "default": False, "type": "boolean"}
+    setting = dict(workflow[True]["workflow_call"]["inputs"]["open_link"])
+    assert setting.pop("description") and setting == {"required": False, "default": False, "type": "boolean"}
     steps = {step.get("name"): step for job in ("devkit", "gpu") for step in workflow["jobs"][job]["steps"]}
     for name, command in (("Connect to the GPU machine", "connect"), ("Start the tunnel", "listen"),
                           ("Run the GPU command", "run --role gpu")):
         step = steps[name]
         assert step["env"]["OPEN_LINK"] == "${{ inputs.open_link }}"
         assert 'if [[ "${OPEN_LINK}" == true ]]; then open=(--open-link); fi' in step["run"]
-        line = step["run"][step["run"].index(f"devkit_link.py {command}"):]
-        assert '"${open[@]}"' in line.split("\n\n")[0], name
+        # Join continued lines, so that the whole command counts, and only that command.
+        (line,) = [line for line in step["run"].replace("\\\n", " ").splitlines() if f"devkit_link.py {command}" in line]
+        assert '"${open[@]}"' in line, name
 
 
 @pytest.mark.parametrize("value,expected", [("true", ["--open-link"]), ("false", [])])

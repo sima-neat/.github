@@ -195,7 +195,11 @@
         "models": "write",
         "kernels": "write",
         "elxr": "write",
-        "pasha": "write"
+        "pasha": "write",
+        "troot": "write",
+        "linux-libs": "write",
+        "libcamera": "write",
+        "libsynopsys": "write"
       }
     },
     "ae": {
@@ -277,7 +281,11 @@
       "repos": {
         "linux": "maintain",
         "elxr": "maintain",
-        "pasha": "maintain"
+        "pasha": "maintain",
+        "troot": "maintain",
+        "linux-libs": "maintain",
+        "libcamera": "maintain",
+        "libsynopsys": "maintain"
       }
     },
     "reviewers-linux": {

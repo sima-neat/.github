@@ -110,7 +110,8 @@ def test_only_the_devkit_can_read_the_offer(tmp_path, devkit_key):
             link.encrypt(longest, bad, tmp_path)
 
 
-def test_messages_connect_both_sides_and_do_not_show_the_address(monkeypatch, tmp_path):
+@pytest.mark.parametrize("open_link", [False, True])
+def test_messages_connect_both_sides_and_do_not_show_the_address(monkeypatch, tmp_path, open_link):
     monkeypatch.setattr(link, "stop", lambda: None)
     monkeypatch.setattr(link, "instance_address", lambda: "8.8.8.8")
     started = []
@@ -126,10 +127,10 @@ def test_messages_connect_both_sides_and_do_not_show_the_address(monkeypatch, tm
     monkeypatch.setattr(link, "STATE", tmp_path / "devkit")
     request = link.request(60)
     monkeypatch.setattr(link, "STATE", tmp_path / "gpu")
-    offer = link.listen(request, 60)
+    offer = link.listen(request, 60, open_link)
     monkeypatch.setattr(link, "STATE", tmp_path / "devkit")
-    link.connect(offer)
-    assert started == [(link.GPU_ADDRESS, KEY), (link.DEVKIT_ADDRESS, KEY, "8.8.8.8:51820")]
+    link.connect(offer, open_link)
+    assert started == [(link.GPU_ADDRESS, KEY, None, open_link), (link.DEVKIT_ADDRESS, KEY, "8.8.8.8:51820", open_link)]
     assert set(offer) == {"offer"} and "8.8.8.8" not in json.dumps(offer)
     assert "private" not in json.dumps([request, offer]).lower().replace("begin public", "")
 
@@ -153,6 +154,23 @@ def test_tunnel_lets_in_only_policy_traffic():
         assert {(rule[0], rule[1]) for rule in rules if rule[-1] == "DROP"} == {
             ("INPUT", "--in-interface"), ("FORWARD", "--in-interface"), ("FORWARD", "--out-interface")}
     assert "--syn" in link.firewall_rules(link.GPU_ADDRESS)[-1], "the DevKit cannot open connections to the GPU machine"
+
+
+def test_an_open_link_lets_in_anything_from_the_other_machine_only():
+    for address, peer in ((link.GPU_ADDRESS, link.DEVKIT_ADDRESS), (link.DEVKIT_ADDRESS, link.GPU_ADDRESS)):
+        rules = link.firewall_rules(address, open_link=True)
+        accepted = [rule for rule in rules if rule[-1] == "ACCEPT"]
+        assert accepted == [rules[-1]] == [["INPUT", "--in-interface", link.INTERFACE, "--source", peer, "--jump", "ACCEPT"]]
+        assert "--protocol" not in accepted[0], "UDP too, in both directions"
+        # Still nothing forwarded, and nothing else enters.
+        assert rules[:-1] == link.firewall_rules(address)[:-1]
+
+
+def test_cleanup_removes_the_rules_of_either_kind_of_link():
+    for address in (link.GPU_ADDRESS, link.DEVKIT_ADDRESS):
+        for open_link in (False, True):
+            assert all(rule in link.ALL_FIREWALL_RULES for rule in link.firewall_rules(address, open_link))
+    assert len(link.ALL_FIREWALL_RULES) == len({tuple(rule) for rule in link.ALL_FIREWALL_RULES})
 
 
 @pytest.mark.parametrize("fail", [False, True])
@@ -265,8 +283,8 @@ def gone(path):
     return False
 
 
-def supervise(role, script, finished=False, minutes=1.0, ready=5.0):
-    return link.supervise(role, script, FakeGitHub(finished=finished), minutes, ready)
+def supervise(role, script, finished=False, minutes=1.0, ready=5.0, wait_for_server=True):
+    return link.supervise(role, script, FakeGitHub(finished=finished), minutes, ready, wait_for_server)
 
 
 @pytest.mark.parametrize(("script", "code"), [("true", 0), ("exit 7", 7), ("false | true", 1), ("kill -9 $$", 1)])
@@ -329,6 +347,12 @@ def test_the_gpu_command_waits_for_the_server(connected, capsys, tmp_path):
     assert "did not answer on 10.78.0.2:8765" in capsys.readouterr().out
 
 
+def test_over_an_open_link_the_gpu_command_does_not_wait_for_a_server(connected, tmp_path):
+    connected.setattr(link, "server_ready", lambda: False)
+    assert supervise("gpu", f"touch {tmp_path}/ran", ready=0, wait_for_server=False) == 0
+    assert (tmp_path / "ran").exists()
+
+
 def test_commands_get_the_address_and_not_the_token(connected, tmp_path):
     connected.setenv("GH_TOKEN", "secret")
     connected.setenv("LINK_COMMAND", "x")
@@ -337,6 +361,7 @@ def test_commands_get_the_address_and_not_the_token(connected, tmp_path):
     assert supervise("gpu", f'env >{tmp_path}/env') == 0
     lines = (tmp_path / "env").read_text().splitlines()
     assert "POLICY_HOST=10.78.0.2" in lines and "POLICY_PORT=8765" in lines
+    assert "GPU_HOST=10.78.0.1" in lines and "DEVKIT_HOST=10.78.0.2" in lines
     assert not [line for line in lines if line.startswith(("GH_TOKEN=", "LINK_COMMAND=", "ACTIONS_ID_TOKEN_"))]
 
 
@@ -466,3 +491,26 @@ def test_the_gpu_machine_starts_only_after_the_setup():
     after = jobs["devkit"]["steps"][names.index("Prepare the DevKit"):]
     assert not [step for step in after if "checkout" in step.get("uses", "")]
     assert jobs["devkit"]["steps"][names.index("Prepare the DevKit")]["timeout-minutes"] == "${{ inputs.setup_minutes }}"
+
+
+def test_both_sides_and_the_gpu_command_get_the_same_open_link_setting():
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    assert workflow[True]["workflow_call"]["inputs"]["open_link"] == {
+        "description": workflow[True]["workflow_call"]["inputs"]["open_link"]["description"],
+        "required": False, "default": False, "type": "boolean"}
+    steps = {step.get("name"): step for job in ("devkit", "gpu") for step in workflow["jobs"][job]["steps"]}
+    for name, command in (("Connect to the GPU machine", "connect"), ("Start the tunnel", "listen"),
+                          ("Run the GPU command", "run --role gpu")):
+        step = steps[name]
+        assert step["env"]["OPEN_LINK"] == "${{ inputs.open_link }}"
+        assert 'if [[ "${OPEN_LINK}" == true ]]; then open=(--open-link); fi' in step["run"]
+        line = step["run"][step["run"].index(f"devkit_link.py {command}"):]
+        assert '"${open[@]}"' in line.split("\n\n")[0], name
+
+
+@pytest.mark.parametrize("value,expected", [("true", ["--open-link"]), ("false", [])])
+def test_the_open_link_flag_is_passed_only_when_on(tmp_path, value, expected):
+    script = 'open=()\nif [[ "${OPEN_LINK}" == true ]]; then open=(--open-link); fi\nprintf "%s\\n" "${open[@]}"'
+    result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], env={"OPEN_LINK": value, "PATH": os.environ["PATH"]},
+                            capture_output=True, text=True, check=True)
+    assert [line for line in result.stdout.splitlines() if line] == expected

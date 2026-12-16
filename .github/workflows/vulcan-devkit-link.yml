@@ -21,13 +21,18 @@ on:
         default: ""
         type: string
       devkit_command:
-        description: Command on the DevKit. It must serve TCP on POLICY_HOST:POLICY_PORT until the GPU side is done with it.
+        description: Command on the DevKit. Unless open_link is on, it must serve TCP on POLICY_HOST:POLICY_PORT until the GPU side is done with it.
         required: true
         type: string
       gpu_command:
-        description: Command on the GPU machine. It starts once the DevKit's server answers, and decides the result.
+        description: Command on the GPU machine. It decides the result. It starts once the DevKit's server answers, or at once with open_link.
         required: true
         type: string
+      open_link:
+        description: Let all traffic, TCP and UDP in both directions, pass between the two machines (GPU_HOST and DEVKIT_HOST), such as ROS 2 or MAVLink. Off, only TCP from the GPU machine to POLICY_PORT on the DevKit passes.
+        required: false
+        default: false
+        type: boolean
       name:
         description: Short name. Give each call in one workflow run its own.
         required: false
@@ -59,7 +64,7 @@ on:
         default: 30
         type: number
       ready_seconds:
-        description: How long the DevKit's server may take to start answering.
+        description: How long the DevKit's server may take to start answering. Not used with open_link.
         required: false
         default: 300
         type: number
@@ -210,10 +215,13 @@ jobs:
       - name: Connect to the GPU machine
         env:
           GH_TOKEN: ${{ github.token }}
+          OPEN_LINK: ${{ inputs.open_link }}
         run: |
           python3 .vulcan-devkit-link/scripts/devkit_link.py wait --artifact "${OFFER}" --peer-job "${PEER_JOB}" \
             >"${RUNNER_TEMP}/devkit-link/offer.json"
-          sudo -n python3 .vulcan-devkit-link/scripts/devkit_link.py connect "${RUNNER_TEMP}/devkit-link/offer.json"
+          open=()
+          if [[ "${OPEN_LINK}" == true ]]; then open=(--open-link); fi
+          sudo -n python3 .vulcan-devkit-link/scripts/devkit_link.py connect "${RUNNER_TEMP}/devkit-link/offer.json" "${open[@]}"
       - name: Run the DevKit command
         env:
           GH_TOKEN: ${{ github.token }} # Not passed on to the command.
@@ -294,13 +302,16 @@ jobs:
       - name: Start the tunnel
         env:
           GH_TOKEN: ${{ github.token }}
+          OPEN_LINK: ${{ inputs.open_link }}
         run: |
           install -d -m 0700 "${RUNNER_TEMP}/devkit-link"
           python3 .vulcan-devkit-link/scripts/devkit_link.py wait --artifact "${REQUEST}" --peer-job "${PEER_JOB}" \
             >"${RUNNER_TEMP}/devkit-link/request.json"
+          open=()
+          if [[ "${OPEN_LINK}" == true ]]; then open=(--open-link); fi
           # shellcheck disable=SC2024  # The runner user owns this file.
           sudo -n python3 .vulcan-devkit-link/scripts/devkit_link.py listen "${RUNNER_TEMP}/devkit-link/request.json" \
-            --max-minutes "${CLEANUP_MINUTES}" >"${RUNNER_TEMP}/devkit-link/offer.json"
+            --max-minutes "${CLEANUP_MINUTES}" "${open[@]}" >"${RUNNER_TEMP}/devkit-link/offer.json"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.OFFER }}
@@ -316,9 +327,12 @@ jobs:
           IMAGE: ${{ inputs.image }}
           TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
           READY_SECONDS: ${{ inputs.ready_seconds }}
-        run: >-
-          exec python3 .vulcan-devkit-link/scripts/devkit_link.py run --role gpu
-          --peer-job "${PEER_JOB}" --max-minutes "${TIMEOUT_MINUTES}" --ready-seconds "${READY_SECONDS}"
+          OPEN_LINK: ${{ inputs.open_link }}
+        run: |
+          open=()
+          if [[ "${OPEN_LINK}" == true ]]; then open=(--open-link); fi
+          exec python3 .vulcan-devkit-link/scripts/devkit_link.py run --role gpu \
+            --peer-job "${PEER_JOB}" --max-minutes "${TIMEOUT_MINUTES}" --ready-seconds "${READY_SECONDS}" "${open[@]}"
       - id: artifact
         uses: actions/upload-artifact@v7
         if: always() && inputs.artifact_path != ''

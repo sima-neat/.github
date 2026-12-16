@@ -133,23 +133,30 @@ def render_config(address: str, private_key: str, peer_key: str, peer_endpoint: 
     return "\n".join(lines) + "\n"
 
 
-def firewall_rules(address: str) -> list[list[str]]:
-    """What may enter from the tunnel: requests to the policy on the DevKit, and their
-    replies on the GPU machine. Nothing else, and nothing is forwarded through it."""
-    if address == DEVKIT_ADDRESS:
-        allowed = ["--source", GPU_ADDRESS, "--destination-port", str(POLICY_PORT)]
+def firewall_rules(address: str, open_link: bool = False) -> list[list[str]]:
+    """What may enter from the tunnel. By default: requests to the policy on the DevKit,
+    and their replies on the GPU machine. With an open link: anything from the other
+    machine, TCP or UDP, in both directions. Never anything forwarded through it."""
+    peer = GPU_ADDRESS if address == DEVKIT_ADDRESS else DEVKIT_ADDRESS
+    if open_link:
+        allowed = ["--source", peer]
+    elif address == DEVKIT_ADDRESS:
+        allowed = ["--protocol", "tcp", "--source", peer, "--destination-port", str(POLICY_PORT)]
     else:
-        allowed = ["--source", DEVKIT_ADDRESS, "--source-port", str(POLICY_PORT), "!", "--syn"]
+        allowed = ["--protocol", "tcp", "--source", peer, "--source-port", str(POLICY_PORT), "!", "--syn"]
     return [
         ["FORWARD", "--out-interface", INTERFACE, "--jump", "DROP"],
         ["FORWARD", "--in-interface", INTERFACE, "--jump", "DROP"],
         ["INPUT", "--in-interface", INTERFACE, "--jump", "DROP"],
         # Added last, so it comes before the rule that drops the rest.
-        ["INPUT", "--in-interface", INTERFACE, "--protocol", "tcp", *allowed, "--jump", "ACCEPT"],
+        ["INPUT", "--in-interface", INTERFACE, *allowed, "--jump", "ACCEPT"],
     ]
 
 
-ALL_FIREWALL_RULES = list(map(list, dict.fromkeys(map(tuple, firewall_rules(GPU_ADDRESS) + firewall_rules(DEVKIT_ADDRESS)))))
+# Cleanup removes every rule either side may have added, open or not.
+ALL_FIREWALL_RULES = list(map(list, dict.fromkeys(
+    tuple(rule) for address in (GPU_ADDRESS, DEVKIT_ADDRESS) for open_link in (False, True)
+    for rule in firewall_rules(address, open_link))))
 
 
 def remove_firewall() -> None:
@@ -235,12 +242,12 @@ def prepare(minutes: int) -> str:
     return run("wg", "pubkey", data=private_key + "\n")
 
 
-def start(address: str, peer_key: str, peer_endpoint: str | None = None) -> None:
+def start(address: str, peer_key: str, peer_endpoint: str | None = None, open_link: bool = False) -> None:
     config = STATE / f"{INTERFACE}.conf"
     config.touch(mode=0o600)
     config.write_text(render_config(address, (STATE / "private.key").read_text(), peer_key, peer_endpoint))
     # Before the tunnel exists, so that it is never open. A failure here ends the job.
-    for rule in firewall_rules(address):
+    for rule in firewall_rules(address, open_link):
         run("iptables", "--wait", "--insert", *rule)
     run("wg-quick", "up", str(config))
 
@@ -252,20 +259,20 @@ def request(minutes: int) -> dict[str, str]:
     return {"public_key": own_key, "encryption_key": run("openssl", "pkey", "-in", str(STATE / "offer.key"), "-pubout") + "\n"}
 
 
-def listen(message: dict[str, str], minutes: int) -> dict[str, str]:
+def listen(message: dict[str, str], minutes: int, open_link: bool = False) -> dict[str, str]:
     """GPU: start the tunnel for the DevKit in the request, and say where it is."""
     peer_key = public_key(message.get("public_key"))
     address = instance_address()
     own_key = prepare(minutes)
     offer = encrypt(json.dumps({"public_key": own_key, "address": address}), message.get("encryption_key"), STATE)
-    start(GPU_ADDRESS, peer_key)
+    start(GPU_ADDRESS, peer_key, None, open_link)
     return {"offer": offer}
 
 
-def connect(message: dict[str, str]) -> None:
+def connect(message: dict[str, str], open_link: bool = False) -> None:
     """DevKit: connect to the GPU machine in the offer."""
     offer = json.loads(decrypt(message.get("offer"), STATE / "offer.key"))
-    start(DEVKIT_ADDRESS, public_key(offer.get("public_key")), endpoint(offer.get("address")))
+    start(DEVKIT_ADDRESS, public_key(offer.get("public_key")), endpoint(offer.get("address")), open_link)
 
 
 def handshake_age() -> float | None:
@@ -357,7 +364,8 @@ class Command:
 
     def __init__(self, script: str) -> None:
         environment = {key: value for key, value in os.environ.items() if key not in HIDDEN}
-        environment.update(POLICY_HOST=DEVKIT_ADDRESS, POLICY_PORT=str(POLICY_PORT))
+        environment.update(POLICY_HOST=DEVKIT_ADDRESS, POLICY_PORT=str(POLICY_PORT),
+                           GPU_HOST=GPU_ADDRESS, DEVKIT_HOST=DEVKIT_ADDRESS)
         self.process = subprocess.Popen(["bash", "-eo", "pipefail", "-c", script], env=environment, start_new_session=True)
 
     def alive(self) -> bool:
@@ -427,14 +435,16 @@ REASONS = {
 }
 
 
-def supervise(role: str, script: str, github: GitHub, minutes: float, ready_seconds: float) -> int:
+def supervise(role: str, script: str, github: GitHub, minutes: float, ready_seconds: float,
+              wait_for_server: bool = True) -> int:
     """Run the caller's command and end it when there is nothing left for it to do.
 
     The GPU side decides the result: its command must succeed. The DevKit side serves
     until the GPU job finishes. Its command may end before that only without an error.
+    Over an open link the GPU command starts at once: the two commands find each other.
     """
     watch = Watch(github, minutes)
-    if role == "gpu":
+    if role == "gpu" and wait_for_server:
         while not server_ready():
             if reason := watch.reason():
                 print(f"::error::{REASONS[reason]} before the policy server answered", flush=True)
@@ -490,7 +500,8 @@ def main() -> int:
     serve.add_argument("request", type=Path)
     for command in (ask, serve):
         command.add_argument("--max-minutes", type=int, required=True, help="remove the tunnel after this long")
-    commands.add_parser("connect", help="DevKit: connect to the offer").add_argument("offer", type=Path)
+    join = commands.add_parser("connect", help="DevKit: connect to the offer")
+    join.add_argument("offer", type=Path)
     shake = commands.add_parser("handshake", help="GPU: wait until the DevKit is connected")
     shake.add_argument("--timeout", type=float, default=180)
     wait = commands.add_parser("wait", help="wait for the other job's message and print it")
@@ -500,6 +511,8 @@ def main() -> int:
     execute.add_argument("--role", choices=("gpu", "devkit"), required=True)
     execute.add_argument("--max-minutes", type=float, required=True)
     execute.add_argument("--ready-seconds", type=float, default=300)
+    for command in (serve, join, execute):
+        command.add_argument("--open-link", action="store_true", help="let all traffic between the two machines through")
     for command in (wait, execute):
         command.add_argument("--peer-job", required=True)
     commands.add_parser("stop", help="remove the tunnel and its keys")
@@ -508,15 +521,16 @@ def main() -> int:
     if args.command == "request":
         print(json.dumps(request(args.max_minutes)))
     elif args.command == "listen":
-        print(json.dumps(listen(json.loads(args.request.read_text()), args.max_minutes)))
+        print(json.dumps(listen(json.loads(args.request.read_text()), args.max_minutes, args.open_link)))
     elif args.command == "connect":
-        connect(json.loads(args.offer.read_text()))
+        connect(json.loads(args.offer.read_text()), args.open_link)
     elif args.command == "handshake":
         wait_for_handshake(args.timeout)
     elif args.command == "wait":
         print(json.dumps(wait_for(GitHub(args.peer_job), args.artifact, args.timeout)))
     elif args.command == "run":
-        return supervise(args.role, os.environ["LINK_COMMAND"], GitHub(args.peer_job), args.max_minutes, args.ready_seconds)
+        return supervise(args.role, os.environ["LINK_COMMAND"], GitHub(args.peer_job), args.max_minutes, args.ready_seconds,
+                         wait_for_server=not args.open_link)
     else:
         stop()
         print("Nothing from the tunnel is left on this machine.")

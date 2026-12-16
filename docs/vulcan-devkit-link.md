@@ -57,6 +57,7 @@ The workflow sets these variables:
 | Variable | Meaning |
 |---|---|
 | `POLICY_HOST`, `POLICY_PORT` | The address of the policy server. It is the same on both machines |
+| `GPU_HOST`, `DEVKIT_HOST` | Each machine's address in the tunnel. They are the same on both machines |
 | `IMAGE` | The container image from `image`. Only on the GPU machine |
 
 ## What happens in a run
@@ -112,6 +113,42 @@ Your `docker run` command must:
 - **Mount the files it needs,** with `-v`. Without it, the container has only what is in its image.
 - **Use `--rm --init`, and stay in the foreground.** Otherwise the container can keep running
   after the workflow tries to stop it.
+
+## Sending other traffic: `open_link`
+
+By default the tunnel carries one thing: TCP from the GPU machine to the policy server. For
+anything else, such as ROS 2 topics or MAVLink, set `open_link: true`. Then:
+
+- **All traffic between the two machines passes,** TCP and UDP, started by either side. Use
+  `GPU_HOST` and `DEVKIT_HOST` as the addresses.
+- **`gpu_command` starts as soon as the tunnel is up.** The workflow does not wait for a policy
+  server, and `ready_seconds` is not used. Your commands must wait for each other.
+- **The tunnel carries no multicast,** so automatic discovery does not find the other machine.
+  Name it instead. In ROS 2 Jazzy or later, set `ROS_STATIC_PEERS` to the other machine's address;
+  in older versions, list it as a peer in your DDS configuration.
+- **Limit DDS to the tunnel, the `vlink0` interface.** Otherwise DDS also announces each machine's
+  other addresses, which the other side cannot reach, and discovery becomes slow or unreliable. In
+  Cyclone DDS, set the network interface to `vlink0`. In Fast DDS, allow only `GPU_HOST` or
+  `DEVKIT_HOST` in its interface allowlist.
+- **Use `--network host`** for the container, as above. Otherwise traffic from the DevKit cannot
+  reach it.
+- **Speed is limited to 100 Mbit/s.** Traffic above that waits at most 50 ms, then is dropped. Larger UDP
+  messages are split into packets of up to 1,420 bytes and put back together, but if one packet is
+  dropped, the whole message is lost. Compress camera images: raw 640×480 color at 30 frames per
+  second needs about 220 Mbit/s.
+
+```yaml
+    with:
+      open_link: true
+      devkit_command: ROS_STATIC_PEERS="$GPU_HOST" ros2 launch my_robot policy.launch.py
+      gpu_command: >-
+        docker run --rm --init --runtime=nvidia --gpus all --network host
+        -e ROS_STATIC_PEERS="$DEVKIT_HOST" "$IMAGE"
+        ros2 launch my_robot sim.launch.py
+```
+
+With `open_link`, code on the GPU machine can reach every service on the DevKit that listens on
+`DEVKIT_HOST` or `0.0.0.0`, and the other way round. Turn it on only when you need it.
 
 ## Choosing a container image
 
@@ -232,9 +269,10 @@ Only `devkit_command` and `gpu_command` are required.
 | `devkit_environment` | none | GitHub environment of the DevKit job |
 | `artifact_path` | none | Files to save from the GPU machine |
 | `devkit_artifact_path` | none | Files to save from the DevKit |
+| `open_link` | `false` | Let all traffic pass between the two machines, see [Sending other traffic](#sending-other-traffic-open_link) |
 | **Time limits** | | |
 | `timeout_minutes` | `30` | For `gpu_command`, including the wait for the policy server. At most 75 |
-| `ready_seconds` | `300` | For the policy server to start |
+| `ready_seconds` | `300` | For the policy server to start. Not used with `open_link` |
 | `setup_minutes` | `20` | For `devkit_setup`. At most 60 |
 | **Machines** | | |
 | `vulcan_env` | `staging` | `staging` or `production`, for both machines |
@@ -246,7 +284,7 @@ Only `devkit_command` and `gpu_command` are required.
 
 | What you see | Cause | What to do |
 |---|---|---|
-| The GPU job never starts | Another job is using the GPU machine. There is one in each environment | Wait |
+| The GPU job never starts | Other jobs are using all of the environment's GPU machines | Wait |
 | | Your repository may not use GPU machines | See [Before you start](#before-you-start) |
 | `did not connect within … seconds` | One machine was busy for too long | Run it again. In a matrix, set `max-parallel: 1` |
 | `has no passwordless sudo` | This DevKit cannot open a tunnel | Tell the Vulcan team |
@@ -260,8 +298,8 @@ If `gpu_command` fails, only the GPU job is marked as failed. The DevKit job sti
 
 ## Security
 
-- **Private:** only the GPU machine can reach the policy server. Neither machine can reach the
-  other one's network.
+- **Private:** only the GPU machine can reach the policy server, or with `open_link`, only the
+  two machines can reach each other. Neither machine can reach the other one's network.
 - **New keys for each run:** the workflow deletes the tunnel and its keys at the end. If a job is
   killed first, a timer on the machine deletes them.
 - **Hidden address:** the GPU machine's address is encrypted before it is sent, and is never

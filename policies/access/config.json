@@ -161,6 +161,15 @@
         "models": "write"
       }
     },
+    "owners-dot-github": {
+      "name": "owners-dot-github",
+      "description": "Maintainers of sima-neat/.github",
+      "privacy": "closed",
+      "org_roles": [],
+      "repos": {
+        ".github": "maintain"
+      }
+    },
     "owners-code": {
       "name": "owners-code",
       "description": "Code owners for code",
@@ -193,7 +202,16 @@
         "model-compiler": "write",
         "llima": "write",
         "models": "write",
-        "kernels": "write"
+        "kernels": "write",
+        "elxr": "write",
+        "pasha": "write",
+        "troot": "write",
+        "linux-libs": "write",
+        "libcamera": "write",
+        "libsynopsys": "write",
+        "u-boot": "write",
+        "optee_os": "write",
+        "arm-trusted-firmware": "write"
       }
     },
     "ae": {
@@ -273,7 +291,13 @@
       "privacy": "closed",
       "org_roles": [],
       "repos": {
-        "linux": "maintain"
+        "linux": "maintain",
+        "elxr": "maintain",
+        "pasha": "maintain",
+        "troot": "maintain",
+        "linux-libs": "maintain",
+        "libcamera": "maintain",
+        "libsynopsys": "maintain"
       }
     },
     "reviewers-linux": {
@@ -321,8 +345,8 @@
         "u-boot": "maintain"
       }
     },
-    "owners-optee-os": {
-      "name": "owners-optee-os",
+    "owners-optee_os": {
+      "name": "owners-optee_os",
       "description": "Maintainers of sima-neat/optee_os",
       "privacy": "closed",
       "org_roles": [],

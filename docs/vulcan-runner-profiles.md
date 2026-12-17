@@ -106,11 +106,12 @@ jobs:
 The workflow adds the cached Model Compiler virtual environment to `PATH` when
 the profile is `model-compiler`.
 
-## QAT Profile
+## GPU Profile
 
-Use `runner_profile: qat` for single-GPU quantization-aware training. QAT
-runners currently support AMD64 only and register only after the NVIDIA driver,
-Docker, and NVIDIA container runtime pass host validation.
+Use `runner_profile: gpu` for single-GPU work such as quantization-aware
+training or robot simulation. It replaces the former `qat` profile. GPU runners
+are available in staging and production, support AMD64 only, and register only after the
+NVIDIA driver, Docker, and NVIDIA container runtime pass host validation.
 
 ```yaml
 jobs:
@@ -118,14 +119,34 @@ jobs:
     uses: sima-neat/.github/.github/workflows/vulcan-build.yml@main
     with:
       vulcan_env: staging
-      runner_profile: qat
+      runner_profile: gpu
       architecture: amd64
       capacity: default
       ensure_sdk_container: false
       build_command: ./models/example/qat/train.sh
 ```
 
+The profile emits these labels:
+
+```text
+self-hosted, linux, amd64, vulcan-staging, gpu, default
+```
+
+Use `capacity: moderate` for jobs limited by CPU or host memory, such as
+simulators. It has more CPU and host memory than `default` but less GPU memory:
+16 GB instead of 24 GB. See `docs/runner-scaler.md` in `sima-neat/vulcan` for
+all GPU tiers.
+
+Set `vulcan_env` to `staging` or `production`. The workflow rejects GPU requests
+for any other environment, including the `dev` default.
+
+GPU runners use Spot by default. Jobs from any branch of `sima-neat/models` and
+`sima-neat/vulcan` may set `market: on-demand`. On-Demand requests from other
+repositories are refused and stay queued.
+
 Callers should resolve `capacity` from a schema-validated model resource
 request before invoking the GPU job. The model owns minimum GPU/host memory and
 storage requirements; Vulcan owns the mapping from capacity labels to approved
-EC2 Spot pools. Do not put raw EC2 instance types in model configuration.
+EC2 pools. Do not put raw EC2 instance types in model configuration.
+
+To connect a GPU job to a Modalix DevKit, use [`vulcan-devkit-link.yml`](vulcan-devkit-link.md).

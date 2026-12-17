@@ -14,6 +14,9 @@ from urllib.error import URLError
 from urllib.request import urlopen
 
 MIRROR = "https://debian.neat.sima.ai"
+# Official releases are published here, not on the development mirror above.
+# This repository serves Packages.gz only at its plain path (no by-hash).
+OFFICIAL_REPOSITORY = "https://repo.sima.ai/elxr/deb/release"
 PACKAGE = "simaai-palette-modalix"
 INDEX = "non-free/binary-arm64/Packages.gz"
 
@@ -89,26 +92,56 @@ def index_reference(release: str) -> tuple[str, int]:
     return entries[0]
 
 
+def verified_versions(root: str, fetcher, *, by_hash: bool, attempts: int = 3,
+                      sleep=time.sleep) -> tuple[str, str, set[str]]:
+    """Return the index URL, its SHA256 and every Palette version it lists.
+
+    The Packages.gz bytes must match the size and SHA256 that Release declares.
+    A repository without by-hash paths can change Packages.gz between the two
+    downloads while it is being republished, so a mismatch there re-reads
+    Release and tries again before failing. A by-hash mismatch is never retried.
+    """
+    for attempt in range(attempts if not by_hash else 1):
+        digest, size = index_reference(fetcher(f"{root}/Release").decode())
+        index_url = (f"{root}/non-free/binary-arm64/by-hash/SHA256/{digest}" if by_hash
+                     else f"{root}/{INDEX}")
+        compressed = fetcher(index_url)
+        if len(compressed) == size and hashlib.sha256(compressed).hexdigest() == digest:
+            break
+        if by_hash or attempt == attempts - 1:
+            raise ValueError("Packages.gz size or SHA256 does not match Release")
+        sleep(5 * (attempt + 1))
+    versions = set()
+    for record in re.split(r"\n\s*\n", gzip.decompress(compressed).decode()):
+        fields = dict(line.split(": ", 1) for line in record.splitlines()
+                      if ": " in line and not line[:1].isspace())
+        if fields.get("Package") == PACKAGE and fields.get("Architecture") in {"all", "arm64"}:
+            versions.add(fields.get("Version", ""))
+    return index_url, digest, versions
+
+
+def resolve_official(firmware: str, pin: str, fetcher=fetch) -> dict:
+    """Check that an official release pin is published in the release repository."""
+    base, branch, _ = firmware_identity(firmware)
+    if branch != "master" or not re.fullmatch(re.escape(base) + r"(?:[-+][0-9A-Za-z.+-]+)?", pin):
+        raise ValueError("sdk.sysroot-version must pin an official release matching master firmware base")
+    index_url, digest, versions = verified_versions(
+        f"{OFFICIAL_REPOSITORY}/dists/agate", fetcher, by_hash=False)
+    if pin not in versions:
+        raise ValueError(f"official release pin {pin} is not published for {PACKAGE} in {OFFICIAL_REPOSITORY}")
+    return {"elxr_version": firmware, "sysroot_version": pin, "channel": "release",
+            "package": PACKAGE, "source": "release-sdk-manifest",
+            "index_url": index_url, "index_sha256": digest}
+
+
 def resolve(firmware: str, fetcher=fetch) -> dict:
     base, branch, build = firmware_identity(firmware)
     channel = "pre-release" if branch == "master" else "daily"
     root = f"{MIRROR}/{channel}/dists/agate"
-    digest, size = index_reference(fetcher(f"{root}/Release").decode())
-    index_url = f"{root}/non-free/binary-arm64/by-hash/SHA256/{digest}"
-    compressed = fetcher(index_url)
-    if len(compressed) != size or hashlib.sha256(compressed).hexdigest() != digest:
-        raise ValueError("Packages.gz size or SHA256 does not match Release")
-    text = gzip.decompress(compressed).decode()
+    index_url, digest, versions = verified_versions(root, fetcher, by_hash=True)
     pattern = (rf"{re.escape(base)}~pre{build}" if branch == "master" else
                rf"{re.escape(base)}~git[0-9]{{12}}\.[0-9a-f]{{7,40}}-{build}")
-    matches = set()
-    for record in re.split(r"\n\s*\n", text):
-        fields = dict(line.split(": ", 1) for line in record.splitlines()
-                      if ": " in line and not line[:1].isspace())
-        version = fields.get("Version", "")
-        if (fields.get("Package") == PACKAGE and fields.get("Architecture") in {"all", "arm64"}
-                and re.fullmatch(pattern, version)):
-            matches.add(version)
+    matches = {version for version in versions if re.fullmatch(pattern, version)}
     if len(matches) != 1:
         raise ValueError(f"expected one {PACKAGE} version for {firmware}, found {len(matches)}")
     return {"elxr_version": firmware, "sysroot_version": matches.pop(),
@@ -116,13 +149,13 @@ def resolve(firmware: str, fetcher=fetch) -> dict:
             "index_sha256": digest}
 
 
-def resolve_manifest(data: dict, fetcher=fetch) -> dict:
+def resolve_manifest(data: dict, fetcher=None) -> dict:
+    fetcher = fetcher or fetch
     firmware, version = manifest_selection(data)
     if firmware and version:
-        # Selection only: consumers must verify the cached release receipt,
-        # package inventory and actual firmware identity before building.
-        return {"elxr_version": firmware, "sysroot_version": version,
-                "channel": "release", "package": PACKAGE, "source": "release-sdk-manifest"}
+        # The pin must be published in the official repository. Consumers still
+        # verify their installed package inventory and actual firmware identity.
+        return resolve_official(firmware, version, fetcher)
     if firmware:
         return resolve(firmware, fetcher)
     if isinstance(data.get("sdk"), dict) and "sysroot-version" in data["sdk"]:

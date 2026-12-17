@@ -13,6 +13,12 @@
     "repository_name": {
       "include": [
         "linux",
+        "elxr",
+        "pasha",
+        "troot",
+        "linux-libs",
+        "libcamera",
+        "libsynopsys",
         "u-boot",
         "optee_os",
         "arm-trusted-firmware"

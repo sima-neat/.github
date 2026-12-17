@@ -23,4 +23,9 @@ all(["name", "target", "enforcement"][]; . as $key | $actual[$key] == $expected[
 all($expected.rules[]; . as $rule |
   [$actual.rules[] | select(.type == $rule.type)] as $matches |
   ($matches | length) == 1 and
-  ($matches[0] | contains_managed($rule)))
+  ($matches[0] |
+    # GitHub omits the update parameters object for the default false value.
+    if $rule.type == "update" and .parameters == null and
+       $rule.parameters == {"update_allows_fetch_and_merge": false}
+    then .parameters = $rule.parameters else . end |
+    contains_managed($rule)))

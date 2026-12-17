@@ -74,6 +74,7 @@ Current intended assignments:
 | `model-tools-dev` | none |
 | `owners-model-tools` | none |
 | `owners-code` | none |
+| `owners-dot-github` | none |
 
 Avoid all-repository write, maintain, or admin unless there is a specific
 reviewed need. Prefer repo-specific grants.
@@ -109,6 +110,10 @@ The `model-developers` team has write access to `models` for model development.
 The `model-tools-dev` team has write access to `model-tools`. The
 `owners-model-tools` team has maintain access for use as
 `@sima-neat/owners-model-tools` in that repository's CODEOWNERS file.
+
+The `owners-dot-github` team has maintain access to `.github` only and owns
+all files through `@sima-neat/owners-dot-github` in CODEOWNERS. Team membership
+is managed in GitHub.
 
 The `dev` and `owners-code` teams have maintain access to `code`.
 The `owners-code` team owns the repository's files in CODEOWNERS.
@@ -198,25 +203,22 @@ owner team (plus the existing organization-admin bypass). Owner-team bypass is
 pull-request-only and applies only to that update rule, not review requirements.
 Complete the scratch acceptance in the ruleset README before rollout.
 
-The `u-boot`, `optee_os` and `arm-trusted-firmware` repositories hold the
-SiMa.ai builds of U-Boot, OP-TEE OS and Trusted Firmware-A under their upstream
-names. They stay private until they are published, and each has one team grant:
+The following nine private repositories grant `platform` write access. Each
+owner team has maintain access and owns all paths through a catch-all entry
+in the repository's `.github/CODEOWNERS`. Membership is managed in GitHub.
 
-| Repository | Team | Repository permission |
-|---|---|---|
-| `u-boot` | `owners-u-boot` | maintain |
-| `optee_os` | `owners-optee-os` | maintain |
-| `arm-trusted-firmware` | `owners-arm-trusted-firmware` | maintain |
+| Repositories | Owner team |
+|---|---|
+| `elxr`, `pasha`, `troot`, `linux-libs`, `libcamera`, `libsynopsys` | `owners-linux` |
+| `u-boot` | `owners-u-boot` |
+| `optee_os` | `owners-optee_os` |
+| `arm-trusted-firmware` | `owners-arm-trusted-firmware` |
 
-Each owners team will own its repository's files through CODEOWNERS once code
-is imported. Team membership is managed in GitHub rather than by this policy.
-As in `linux`, pull requests into protected branches need two total approvals,
-including a required code-owner approval
-(`policies/org-rulesets/require-two-approvals.json`), so each team needs enough
-eligible reviewers other than the author. The OP-TEE team is `owners-optee-os`,
-not `owners-optee_os`, because team slugs in the owner-only merge mapping allow
-only lowercase letters, digits and hyphens. Owner-only merges into `main` are
-not enabled for these repositories yet.
+Keep CODEOWNERS on each protected base branch during upstream imports.
+The [branch policies](../org-rulesets/README.md) require two approvals
+including an owner, and limit merges into main to the mapped owner team
+and organization administrators.
+
 
 The `qa` team has organization-wide read access and write access for repos
 where QA needs to contribute tests, issues, and validation work:

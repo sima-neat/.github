@@ -213,7 +213,7 @@ prepare_owner_policies() {
     all(to_entries[];
       (.key | test("^[A-Za-z0-9_.-]+$")) and
       (.key != "." and .key != "..") and
-      (.value | type == "string" and test("^[a-z0-9]+(-[a-z0-9]+)*$")))' \
+      (.value | type == "string" and test("^[a-z0-9]+([-_][a-z0-9]+)*$")))' \
     "$mapping" >/dev/null || { echo "Invalid owner-team mapping: $mapping" >&2; return 1; }
 
   while IFS=$'\t' read -r repository team; do

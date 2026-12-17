@@ -22,10 +22,10 @@ Pin the workflow reference and `shared_workflow_ref` input to the same reviewed
 script reference is `main`; callers testing an unmerged workflow must explicitly
 select its script revision too.
 
-The resolver supports Modalix eLxr 3.0 master and develop builds. For a
-`3.0.<patch>` firmware base, master uses the `pre-release` Agate repository and
-matches `3.0.<patch>~preBUILD`. Develop uses `daily` and matches
-`3.0.<patch>~gitTIMESTAMP.HASH-BUILD`. It selects only the
+The resolver supports Modalix eLxr 3.x master and develop builds. For a
+`3.<minor>.<patch>` firmware base, master uses the `pre-release` Agate repository
+and matches `3.<minor>.<patch>~preBUILD`. Develop uses `daily` and matches
+`3.<minor>.<patch>~gitTIMESTAMP.HASH-BUILD`. It selects only the
 `simaai-palette-modalix` platform package. The SDK channel is not a firmware branch
 selector.
 
@@ -75,9 +75,16 @@ Consumers using a published release SDK declare the exact package version under
 
 The same shared workflow returns `sysroot_version=3.0.0`, preserves the B2499
 `elxr_version`, and records `source=release-sdk-manifest` and `channel=release`.
+It also checks that the pin is published: it reads the official repository's
+Agate `Release` file, downloads `non-free/binary-arm64/Packages.gz` from its plain
+path (that repository has no `by-hash` paths), checks the size and SHA256 against
+`Release`, and requires the exact pinned `simaai-palette-modalix` version. The
+receipt records `index_url` and `index_sha256`, like development receipts. A pin
+that isn't published, for example `3.1.0` before the 3.1.0 release, fails at
+resolution instead of partway through a build.
 Use `sysroot_version` to validate the running release SDK.
-It does not search the pre-release/daily index or silently fall back if the pin
-is malformed. The pin must match the master firmware base; develop firmware,
+It never searches the pre-release/daily index or silently falls back if the pin
+is malformed or missing. The pin must match the master firmware base; develop firmware,
 conflicting top-level legacy pins, nulls and development package versions are
 rejected. Without a nested release pin, existing verified development resolution
 and legacy behavior remain unchanged.
@@ -86,3 +93,27 @@ Before building, verify the running SDK's `/etc/sdk-release` platform version,
 installed platform package inventory, payload ownership, and firmware identity.
 Use the separate shared Modalix runner resolver's `devkit_firmware` output for
 the DevKit target and keep `elxr_version` as the requested SDK firmware identity.
+
+## Package versions from tags
+
+`scripts/package_version.py` gives every CRACKLS repository the same tag rule:
+
+| Tag | Kind | Package version |
+|---|---|---|
+| `vP` | official | `P` |
+| `vP_BN` | build (daily or pre-release) | `P+bN` |
+| anything else, or no tag | development | the repository's own development version |
+
+It refuses a tag that disagrees with `deps/manifest.json`: `P` must equal
+`package-version`, `N` must equal the build in `elxr_version`, a plain `vP` tag
+needs an official `sdk.sysroot-version` pin, and a `vP_BN` tag can't be used with
+one. Manifests without `elxr_version` (core and apps up to `v0.6.2`) only have
+`P` checked.
+
+```bash
+python3 shared/scripts/package_version.py --manifest deps/manifest.json --field package_version
+```
+
+With no `--tag`, it reads `GITHUB_REF_NAME` when `GITHUB_REF_TYPE` is `tag`.
+`--field package_version` prints nothing for a development build, and the
+command exits non-zero when it refuses a tag.

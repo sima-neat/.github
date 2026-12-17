@@ -208,7 +208,10 @@
         "troot": "write",
         "linux-libs": "write",
         "libcamera": "write",
-        "libsynopsys": "write"
+        "libsynopsys": "write",
+        "u-boot": "write",
+        "optee_os": "write",
+        "arm-trusted-firmware": "write"
       }
     },
     "ae": {
@@ -331,6 +334,33 @@
       "org_roles": [],
       "repos": {
         "sdk-private": "maintain"
+      }
+    },
+    "owners-u-boot": {
+      "name": "owners-u-boot",
+      "description": "Maintainers of sima-neat/u-boot",
+      "privacy": "closed",
+      "org_roles": [],
+      "repos": {
+        "u-boot": "maintain"
+      }
+    },
+    "owners-optee_os": {
+      "name": "owners-optee_os",
+      "description": "Maintainers of sima-neat/optee_os",
+      "privacy": "closed",
+      "org_roles": [],
+      "repos": {
+        "optee_os": "maintain"
+      }
+    },
+    "owners-arm-trusted-firmware": {
+      "name": "owners-arm-trusted-firmware",
+      "description": "Maintainers of sima-neat/arm-trusted-firmware",
+      "privacy": "closed",
+      "org_roles": [],
+      "repos": {
+        "arm-trusted-firmware": "maintain"
       }
     }
   },

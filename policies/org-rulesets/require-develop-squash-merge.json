@@ -11,12 +11,27 @@
   ],
   "conditions": {
     "repository_name": {
-      "include": ["~ALL"],
-      "exclude": ["linux"],
+      "include": [
+        "~ALL"
+      ],
+      "exclude": [
+        "linux",
+        "elxr",
+        "pasha",
+        "troot",
+        "linux-libs",
+        "libcamera",
+        "libsynopsys",
+        "u-boot",
+        "optee_os",
+        "arm-trusted-firmware"
+      ],
       "protected": false
     },
     "ref_name": {
-      "include": ["refs/heads/develop"],
+      "include": [
+        "refs/heads/develop"
+      ],
       "exclude": []
     }
   },
@@ -24,7 +39,9 @@
     {
       "type": "pull_request",
       "parameters": {
-        "allowed_merge_methods": ["squash"],
+        "allowed_merge_methods": [
+          "squash"
+        ],
         "dismiss_stale_reviews_on_push": true,
         "require_code_owner_review": true,
         "require_last_push_approval": false,

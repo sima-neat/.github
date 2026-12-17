@@ -71,6 +71,9 @@ class RulesetTests(unittest.TestCase):
         self.state = self.root / 'state.json'
         self.write_state({'rulesets': {}, 'teams': {
             'owners-linux': {'id': 11, 'slug': 'owners-linux'},
+            'owners-u-boot': {'id': 31, 'slug': 'owners-u-boot'},
+            'owners-optee_os': {'id': 32, 'slug': 'owners-optee_os'},
+            'owners-arm-trusted-firmware': {'id': 33, 'slug': 'owners-arm-trusted-firmware'},
             'owners-other': {'id': 22, 'slug': 'owners-other'},
         }, 'calls': []})
         binary = self.root / 'bin'
@@ -107,7 +110,11 @@ class RulesetTests(unittest.TestCase):
         expected = json.loads((POLICIES / 'owner-only-merge/template.json').read_text())
         self.assertTrue(self.matches(expected, expected))
         actual = copy.deepcopy(expected)
-        actual['rules'][0]['parameters']['update_allows_fetch_and_merge'] = True
+        del actual['rules'][0]['parameters']
+        self.assertTrue(self.matches(expected, actual))
+        actual['rules'][0]['parameters'] = None
+        self.assertTrue(self.matches(expected, actual))
+        actual['rules'][0]['parameters'] = {'update_allows_fetch_and_merge': True}
         self.assertFalse(self.matches(expected, actual))
 
     def test_every_managed_review_parameter_is_checked(self):
@@ -236,17 +243,32 @@ class RulesetTests(unittest.TestCase):
         result = self.run_sync(success=False)
         self.assertIn('Ruleset verification failed', result.stderr)
 
-    def test_linux_only_enrollment_keeps_shared_baseline_and_merge_methods(self):
+    def test_enrollment_keeps_shared_baseline_and_merge_methods(self):
         review = json.loads((POLICIES / 'require-two-approvals.json').read_text())
         baseline = json.loads((POLICIES / 'protect-main-develop.json').read_text())
-        self.assertEqual(review['conditions']['repository_name']['include'], ['linux'])
+        repos = ['elxr', 'pasha', 'troot', 'linux-libs', 'libcamera', 'libsynopsys',
+                 'u-boot', 'optee_os', 'arm-trusted-firmware']
+        self.assertCountEqual(review['conditions']['repository_name']['include'], ['linux'] + repos)
+        develop = json.loads((POLICIES / 'platform-develop.json').read_text())
+        squash = json.loads((POLICIES / 'require-develop-squash-merge.json').read_text())
+        self.assertCountEqual(squash['conditions']['repository_name']['exclude'], ['linux'] + repos)
+        self.assertCountEqual(develop['conditions']['repository_name']['include'], repos)
+        self.assertEqual(develop['conditions']['ref_name']['include'], ['refs/heads/develop'])
+        self.assertEqual(develop['rules'][0]['parameters']['allowed_merge_methods'], ['squash', 'rebase'])
+        access = json.loads(self.access.read_text())['teams']
+        owners = json.loads((POLICIES / 'owner-only-merge/repositories.json').read_text())
+        self.assertCountEqual(owners, ['linux'] + repos)
+        for repo in repos:
+            team = 'owners-linux' if repo in repos[:6] else 'owners-' + repo
+            self.assertEqual(owners[repo], team)
+            self.assertEqual(access[team]['repos'][repo], 'maintain')
+            self.assertEqual(access['platform']['repos'][repo], 'write')
         self.assertEqual(baseline['conditions']['repository_name']['include'], ['~ALL'])
         self.assertEqual(review['conditions']['ref_name'], baseline['conditions']['ref_name'])
         self.assertEqual(review['rules'][0]['parameters']['required_approving_review_count'], 2)
         self.assertEqual(review['rules'][0]['parameters']['allowed_merge_methods'],
                          baseline['rules'][0]['parameters']['allowed_merge_methods'])
-        self.assertEqual(json.loads((POLICIES / 'owner-only-merge/repositories.json').read_text()),
-                         {'linux': 'owners-linux'})
+        self.assertEqual(owners['linux'], 'owners-linux')
 
 
 if __name__ == '__main__':

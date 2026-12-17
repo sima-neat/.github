@@ -56,8 +56,11 @@ After rule insights show the expected impact, change `enforcement` to `active`.
 
 The current merge method policy is:
 
-- `develop`: squash merge only, except in `linux`, which also allows
-  merge commits and rebase
+- `develop` defaults to squash only. The nine repositories in
+  `platform-develop.json` allow squash and rebase only. That ruleset is applied
+  before removing the squash-only restriction. The existing `linux` exception
+  stays independent. Enable all three methods in the nine repository settings
+  so that the branch rules can select the appropriate methods.
 - `main`: merge commit only
 - `release-*` and `v[0-9]*.[0-9]*.[0-9]*`: protected by the shared review/deletion/non-fast-forward ruleset
 
@@ -74,7 +77,8 @@ additive to this shared baseline.
 ## Enroll a repository
 
 1. Add its exact repository name to the inclusion list in
-   `require-two-approvals.json`. Initially only `linux` is enrolled. Never use
+   `require-two-approvals.json`. See the [owner table](../access/README.md) for the nine
+   repositories enrolled alongside `linux`. Never use
    `~ALL` or wildcards here. The shared baseline still targets `~ALL`.
 2. Keep its CODEOWNERS in that repository. The policy requires two **total**
    approvals, including a required code-owner approval, on `main`, `develop`,
@@ -100,8 +104,8 @@ ruleset policy, and enabling it now would change the two-total-approvals contrac
 See [GitHub's rule API](https://docs.github.com/en/rest/orgs/rules).
 
 The opt-in review policy permits all three merge methods at its own layer, as
-before. The separate `require-main-merge-commit.json` and
-`require-develop-squash-merge.json` policies still determine effective methods.
+before. The separate `require-main-merge-commit.json`,
+`platform-develop.json` and `require-develop-squash-merge.json` policies still determine effective methods.
 No merge-method or baseline policy is changed by enrollment.
 
 ## Owner-only merge restrictions

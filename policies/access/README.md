@@ -203,10 +203,22 @@ owner team (plus the existing organization-admin bypass). Owner-team bypass is
 pull-request-only and applies only to that update rule, not review requirements.
 Complete the scratch acceptance in the ruleset README before rollout.
 
-The private `elxr`, `pasha`, `troot`, `linux-libs`, `libcamera` and
-`libsynopsys` repositories grant `platform` write access and `owners-linux`
-maintain access. Each assigns all files to `@sima-neat/owners-linux` in
-`.github/CODEOWNERS`. They remain private for now.
+The following nine private repositories grant `platform` write access. Each
+owner team has maintain access and owns all paths through a catch-all entry
+in the repository's `.github/CODEOWNERS`. Membership is managed in GitHub.
+
+| Repositories | Owner team |
+|---|---|
+| `elxr`, `pasha`, `troot`, `linux-libs`, `libcamera`, `libsynopsys` | `owners-linux` |
+| `u-boot` | `owners-u-boot` |
+| `optee_os` | `owners-optee_os` |
+| `arm-trusted-firmware` | `owners-arm-trusted-firmware` |
+
+Keep CODEOWNERS on each protected base branch during upstream imports.
+The [branch policies](../org-rulesets/README.md) require two approvals
+including an owner, and limit merges into main to the mapped owner team
+and organization administrators.
+
 
 The `qa` team has organization-wide read access and write access for repos
 where QA needs to contribute tests, issues, and validation work:

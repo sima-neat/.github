@@ -207,6 +207,7 @@ prepare_owner_policies() {
   local directory="${POLICY_DIR}/owner-only-merge"
   local mapping="${directory}/repositories.json"
   local repository team team_json team_id
+  local additional_refs="${directory}/additional-refs.json"
   [[ -f "$mapping" ]] || return 0
 
   jq -e 'type == "object" and length > 0 and
@@ -231,7 +232,8 @@ prepare_owner_policies() {
     team_id="$(jq -er --arg slug "$team" '
       select(.slug == $slug) | .id | select(type == "number" and . > 0)
     ' <<<"$team_json")" || { echo "Invalid team response for $team" >&2; return 1; }
-    jq --arg repo "$repository" --argjson team_id "$team_id" '
+    jq --arg repo "$repository" --argjson team_id "$team_id" --slurpfile refs "$additional_refs" '
+      .conditions.ref_name.include += ($refs[0][$repo] // []) |
       .name = "Owner-only merges for \($repo)" |
       .conditions.repository_name.include = [$repo] |
       .bypass_actors += [{actor_id: $team_id, actor_type: "Team", bypass_mode: "pull_request"}]

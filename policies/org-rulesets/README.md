@@ -104,11 +104,25 @@ before. The separate `require-main-merge-commit.json` and
 `require-develop-squash-merge.json` policies still determine effective methods.
 No merge-method or baseline policy is changed by enrollment.
 
+## Linux default branch
+
+`protect-linux-default.json` targets only the default branch of `linux`
+(currently `github/release-3.0.y`). The `~DEFAULT_BRANCH` selector follows
+future changes. It requires two approvals including a code owner, dismisses
+stale reviews, requires resolved threads and blocks deletion and force pushes.
+Keep `* @sima-neat/owners-linux` in the base branch's `.github/CODEOWNERS`.
+
+The generated Linux update restriction also covers this selector, so only
+`owners-linux` can merge through a PR, subject to the organization admin bypass.
+The independent review rule grants no team bypass. This does not change merge
+methods or target other repositories' default branches.
+
 ## Owner-only merge restrictions
 
 The sync renders **one organization ruleset per repository**, named
 `Owner-only merges for <repo>`, from `owner-only-merge/template.json`.
-Each includes exactly that repository and `refs/heads/main`, with only an
+Each includes exactly that repository, `refs/heads/main` and any explicit
+additional targets in `owner-only-merge/additional-refs.json`, with only an
 `update` rule (`update_allows_fetch_and_merge: false`). Its bypass list contains
 only the existing OrganizationAdmin/always bypass and that repository's owner
 team with `pull_request` bypass. Do not consolidate multiple repositories and

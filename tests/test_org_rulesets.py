@@ -110,6 +110,17 @@ class RulesetTests(unittest.TestCase):
         actual['rules'][0]['parameters']['update_allows_fetch_and_merge'] = True
         self.assertFalse(self.matches(expected, actual))
 
+    def test_linux_default_follows_branch_renames_without_affecting_other_repos(self):
+        rule = json.loads((POLICIES / 'protect-linux-default.json').read_text())
+        self.assertEqual(rule['conditions']['repository_name']['include'], ['linux'])
+        self.assertEqual(rule['conditions']['ref_name'], {'include': ['~DEFAULT_BRANCH'], 'exclude': []})
+        self.assertEqual(rule['enforcement'], 'active')
+        self.assertEqual([actor['actor_type'] for actor in rule['bypass_actors']], ['OrganizationAdmin'])
+        rules = {r['type']: r.get('parameters') for r in rule['rules']}
+        self.assertEqual(set(rules), {'pull_request', 'deletion', 'non_fast_forward'})
+        expected = json.loads((POLICIES / 'require-two-approvals.json').read_text())
+        self.assertEqual(rules['pull_request'], expected['rules'][0]['parameters'])
+
     def test_every_managed_review_parameter_is_checked(self):
         expected = json.loads((POLICIES / 'require-two-approvals.json').read_text())
         for key, value in expected['rules'][0]['parameters'].items():
@@ -174,7 +185,10 @@ class RulesetTests(unittest.TestCase):
         for repo, team_id in (('linux', 11), ('other', 22)):
             rule = next(r for r in rulesets if r['name'] == f'Owner-only merges for {repo}')
             self.assertEqual(rule['conditions']['repository_name']['include'], [repo])
-            self.assertEqual(rule['conditions']['ref_name']['include'], ['refs/heads/main'])
+            refs = ['refs/heads/main']
+            if repo == 'linux':
+                refs.append('~DEFAULT_BRANCH')
+            self.assertEqual(rule['conditions']['ref_name']['include'], refs)
             self.assertEqual(rule['rules'], [{'type': 'update', 'parameters': {'update_allows_fetch_and_merge': False}}])
             self.assertEqual(rule['bypass_actors'], [
                 {'actor_id': None, 'actor_type': 'OrganizationAdmin', 'bypass_mode': 'always'},

@@ -74,6 +74,7 @@ Current intended assignments:
 | `model-tools-dev` | none |
 | `owners-model-tools` | none |
 | `owners-code` | none |
+| `owners-dot-github` | none |
 
 Avoid all-repository write, maintain, or admin unless there is a specific
 reviewed need. Prefer repo-specific grants.
@@ -109,6 +110,10 @@ The `model-developers` team has write access to `models` for model development.
 The `model-tools-dev` team has write access to `model-tools`. The
 `owners-model-tools` team has maintain access for use as
 `@sima-neat/owners-model-tools` in that repository's CODEOWNERS file.
+
+The `owners-dot-github` team has maintain access to `.github` only and owns
+all files through `@sima-neat/owners-dot-github` in CODEOWNERS. Team membership
+is managed in GitHub.
 
 The `dev` and `owners-code` teams have maintain access to `code`.
 The `owners-code` team owns the repository's files in CODEOWNERS.

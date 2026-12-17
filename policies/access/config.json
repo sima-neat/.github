@@ -161,6 +161,15 @@
         "models": "write"
       }
     },
+    "owners-dot-github": {
+      "name": "owners-dot-github",
+      "description": "Maintainers of sima-neat/.github",
+      "privacy": "closed",
+      "org_roles": [],
+      "repos": {
+        ".github": "maintain"
+      }
+    },
     "owners-code": {
       "name": "owners-code",
       "description": "Code owners for code",

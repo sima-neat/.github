@@ -310,8 +310,8 @@ repository branch index.
 Published files use this S3 layout:
 
 ```text
-s3://<bucket>/<repo>/<branch>/<artifact_folder>/<artifact files>
-s3://<bucket>/<repo>/<branch>/<artifact_folder>/manifest.json
+s3://<bucket>/<repo>/<branch>/<sha12>/<artifact_folder>/<artifact files>
+s3://<bucket>/<repo>/<branch>/<sha12>/<artifact_folder>/manifest.json
 s3://<bucket>/<repo>/branches.json
 ```
 
@@ -402,19 +402,59 @@ s3://<bucket>/<repo>/branches.json
 ## Update Latest Artifacts
 
 Use `vulcan-update-latest-artifacts.yml` when a repository wants to promote a
-published artifact set by updating only `latest-tag.txt`.
+published artifact set by updating only `latest.tag`.
 
 The file is written to:
 
 ```text
-s3://<bucket>/<repo>/<branch>/<artifact_folder>/latest-tag.txt
+s3://<bucket>/<repo>/<branch>/latest.tag
 ```
 
 By default, the workflow first verifies that
-`s3://<bucket>/<repo>/<branch>/<artifact_folder>/manifest.json` exists. This
+`s3://<bucket>/<repo>/<branch>/<sha12>/<artifact_folder>/manifest.json` exists. This
 prevents promoting a branch/folder that has not published artifacts yet.
 
-Example caller:
+### Optional production receipt
+
+A refresh can replace files under an already promoted commit before its new
+manifest is ready. The tag body alone cannot distinguish these generations.
+For a production `develop` **root** publication, opt in on the updater **after**
+all required validation jobs pass. Example workflow-call inputs:
+
+```yaml
+with:
+  environment_name: production
+  artifact_folder: "."
+  bind_root_promotion: true
+```
+
+Use a `push` or `workflow_dispatch` on `refs/heads/develop`, the repository's own
+namespace (lowercase letters, digits and hyphens, starting with a letter), and
+`prod` or `production`. Keep manifest validation enabled and omit `latest_tag`.
+Reserve this prefix for the canonical branch, serialize writers including
+refreshes, and rerun the full workflow rather than just the promotion step.
+
+The updater matches the manifest to this commit, run and attempt. It streams
+each listed object from `https://artifacts.neat.sima.ai` to verify its size and
+SHA-256. The inventory must list 1–128 unique files totaling at most 1 GiB,
+with ASCII letters, digits, periods, underscores, plus signs or hyphens in
+each path segment. The updater compares CDN version IDs with S3 before and
+after writing the tag. This requires bucket versioning, existing permission
+to HEAD each object and the tag, and CDN forwarding of `x-amz-version-id`.
+The workflow adds no permissions.
+
+The same tag write records the raw manifest SHA-256, run ID and attempt in
+`x-amz-meta-manifest-sha256`, `x-amz-meta-run-id` and
+`x-amz-meta-run-attempt`. The selector body is unchanged. Confirm these headers
+survive CDN readback before enabling dependent gates. A readback failure fails
+the job but cannot undo the write. This receipt binds content, not the final
+workflow conclusion or an immutable snapshot. Consumers must match the exact
+manifest to the receipt and check the bytes of every file they use, even when
+the commit is unchanged.
+
+### Default pointer example
+
+Without the opt-in, existing callers retain their current behavior.
 
 ```yaml
 name: promote-latest
@@ -423,7 +463,7 @@ on:
   workflow_dispatch:
     inputs:
       latest_tag:
-        description: Value to write into latest-tag.txt
+        description: Value to write into latest.tag
         required: true
         type: string
 

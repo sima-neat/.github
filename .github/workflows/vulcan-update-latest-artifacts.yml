@@ -63,6 +63,11 @@ on:
         required: false
         default: true
         type: boolean
+      bind_root_promotion:
+        description: Bind the production develop latest.tag to this run's root manifest.
+        required: false
+        default: false
+        type: boolean
       install_awscli:
         description: Install AWS CLI v2 before updating S3.
         required: false
@@ -91,6 +96,8 @@ jobs:
       SOURCE_BRANCH_INPUT: ${{ inputs.source_branch }}
       SOURCE_COMMIT_INPUT: ${{ inputs.source_commit }}
       LATEST_TAG_INPUT: ${{ inputs.latest_tag }}
+      BIND_ROOT_PROMOTION: ${{ inputs.bind_root_promotion }}
+      PROMOTION_ENVIRONMENT: ${{ inputs.environment_name }}
       VALIDATE_MANIFEST: ${{ inputs.validate_manifest }}
       SSE_KMS_KEY_ID: ${{ inputs.sse_kms_key_id || vars.VULCAN_ARTIFACT_KMS_KEY_ID }}
 
@@ -321,11 +328,14 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
+          import hashlib
+          import json
           import os
           import re
           import subprocess
           from pathlib import Path
           from urllib.parse import quote
+          from urllib.request import Request, urlopen
 
           def clean_path_part(raw: str, fallback: str) -> str:
               value = raw.strip() or fallback
@@ -379,20 +389,115 @@ jobs:
           if artifact_folder:
               artifact_prefix_parts.append(artifact_folder)
           artifact_prefix = "/".join(artifact_prefix_parts)
-          if os.environ["VALIDATE_MANIFEST"].lower() == "true":
-              run(
-                  "aws", "s3api", "head-object",
-                  "--bucket", bucket,
-                  "--key", f"{artifact_prefix}/manifest.json",
-              )
+          validate = os.environ["VALIDATE_MANIFEST"].lower() == "true"
+          manifest_key = f"{artifact_prefix}/manifest.json"
+          head = ["aws", "s3api", "head-object", "--bucket", bucket, "--key"]
+          metadata_args = []
+          if os.environ["BIND_ROOT_PROMOTION"].lower() == "true":
+              # A refresh can overwrite an already promoted commit. An existing
+              # manifest or an unchanged latest.tag body does not approve it.
+              repo = os.environ["GITHUB_REPOSITORY"]
+              run_id = os.environ["GITHUB_RUN_ID"]
+              attempt = os.environ["GITHUB_RUN_ATTEMPT"]
+              if (not validate or artifact_folder or os.environ["LATEST_TAG_INPUT"].strip()
+                      or not re.fullmatch(r"[a-z][a-z0-9-]*", artifact_namespace)
+                      or repo != "sima-neat/" + artifact_namespace
+                      or os.environ["PROMOTION_ENVIRONMENT"] not in {"prod", "production"}
+                      or os.environ["GITHUB_EVENT_NAME"] not in {"push", "workflow_dispatch"}
+                      or os.environ["GITHUB_REF"] != "refs/heads/develop" or branch_raw != "develop"
+                      or os.environ.get("GITHUB_HEAD_REF") or source_commit != os.environ["GITHUB_SHA"]
+                      or not re.fullmatch(r"[a-f0-9]{40}", source_commit)
+                      or not all(re.fullmatch(r"[1-9][0-9]*", v) for v in (run_id, attempt))):
+                  raise SystemExit("Promotion binding requires a validated production develop root.")
+
+              versions = {}
+
+              def read_public(key, limit, sha256=None):
+                  url = "https://artifacts.neat.sima.ai/" + quote(key, safe="/")
+                  with urlopen(Request(url, headers={"Cache-Control": "no-cache"}), timeout=30) as response:
+                      ids = response.headers.get_all("x-amz-version-id", [])
+                      if (response.url != url or response.status != 200 or len(ids) != 1
+                              or ids[0] in {"", "null", "None"}):
+                          raise SystemExit("Expected a single versioned CDN response.")
+                      versions[key] = ids[0]
+                      if sha256 is None:
+                          data = response.read(limit + 1)
+                          if len(data) > limit:
+                              raise SystemExit("Oversized promotion response.")
+                          return data, response.headers
+
+                      digest = hashlib.sha256()
+                      size = 0
+                      while chunk := response.read(min(1024 * 1024, limit + 1 - size)):
+                          size += len(chunk)
+                          if size > limit:
+                              raise SystemExit("Oversized promotion payload.")
+                          digest.update(chunk)
+                      if size != limit or digest.hexdigest() != sha256:
+                          raise SystemExit("Promotion payload differs from manifest.")
+
+              def check_versions():
+                  for key, expected_version in versions.items():
+                      version = subprocess.check_output(
+                          head + [key, "--query", "VersionId", "--output", "text"], text=True).strip()
+                      if version != expected_version:
+                          raise SystemExit("CDN version differs from the current origin.")
+
+              def unique_fields(pairs):
+                  obj = dict(pairs)
+                  if len(obj) != len(pairs):
+                      raise SystemExit("Duplicate promotion manifest field.")
+                  return obj
+
+              data, _ = read_public(manifest_key, 16 * 1024 * 1024)
+              manifest = json.loads(data.decode("utf-8"), object_pairs_hook=unique_fields)
+              if not isinstance(manifest, dict):
+                  raise SystemExit("Expected a promotion manifest object.")
+              expected = {"repository": repo, "repository_key": artifact_namespace,
+                          "branch": branch_raw, "branch_key": encoded_branch_key,
+                          "artifact_folder": "", "commit": source_commit, "commit_folder": latest_tag,
+                          "run_id": run_id, "run_attempt": attempt}
+              if any(manifest.get(k) != v for k, v in expected.items()):
+                  raise SystemExit("Manifest is not from this publication attempt. Rerun the full workflow.")
+              # A refresh can replace individual files before it writes its new manifest.
+              artifacts = manifest.get("artifacts")
+              if not isinstance(artifacts, list) or not 1 <= len(artifacts) <= 128:
+                  raise SystemExit("Expected a bounded, nonempty artifact inventory.")
+              remaining = 1024 ** 3
+              for item in artifacts:
+                  if not isinstance(item, dict):
+                      raise SystemExit("Invalid promotion entry.")
+                  path, size, checksum = (item.get(k) for k in ("path", "size", "sha256"))
+                  payload_key = f"{artifact_prefix}/{path}"
+                  if (not isinstance(path, str) or not re.fullmatch(r"[A-Za-z0-9._+/-]+", path)
+                          or any(part in {"", ".", ".."} for part in path.split("/"))
+                          or payload_key in versions or len(payload_key) > 1024
+                          or item.get("s3_key") != payload_key or type(size) is not int
+                          or not 0 <= size <= remaining or not isinstance(checksum, str)
+                          or not re.fullmatch(r"[0-9a-f]{64}", checksum)):
+                      raise SystemExit("Invalid promotion inventory.")
+                  read_public(payload_key, size, checksum)
+                  remaining -= size
+              check_versions()
+              receipt = {"manifest-sha256": hashlib.sha256(data).hexdigest(),
+                         "run-id": run_id, "run-attempt": attempt}
+              metadata_args = ["--metadata", json.dumps(receipt)]
+          elif validate:
+              run(*head, manifest_key)
 
           key = f"{artifact_namespace}/{encoded_branch_key}/latest.tag"
           run(
               "aws", "s3", "cp", str(out), f"s3://{bucket}/{key}",
               "--content-type", "text/plain",
               "--cache-control", "no-store",
-              *s3_cp_args(),
+              *metadata_args, *s3_cp_args(),
           )
+          if metadata_args:
+              body, headers = read_public(key, 13)
+              if (body != out.read_bytes()
+                      or any(headers.get_all("x-amz-meta-" + k) != [v] for k, v in receipt.items())):
+                  raise SystemExit("Promotion readback failed: latest.tag or its metadata differs.")
+              check_versions()
           print(f"latest_tag={latest_tag}")
           print(f"latest_artifact_prefix=s3://{bucket}/{artifact_prefix}/")
           print(f"latest_tag_s3=s3://{bucket}/{key}")

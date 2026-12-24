@@ -1,0 +1,18 @@
+name: Test HTML report publisher
+on:
+  pull_request:
+    paths:
+      - actions/publish-test-report/**
+      - tests/test_publish_test_report.py
+      - .github/workflows/test-publish-test-report.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_publish_test_report.py -v

@@ -111,7 +111,11 @@ The `model-tools-dev` team has write access to `model-tools`. The
 `owners-model-tools` team has maintain access for use as
 `@sima-neat/owners-model-tools` in that repository's CODEOWNERS file.
 
-The `owners-dot-github` team has maintain access to `.github` only and owns
+Only `admin` and `org-admins` should have team access at Maintain or higher
+on `.github`. The explicit Read grant for `devops` replaces its previous
+Maintain grant even when unmanaged grant pruning is disabled.
+
+The `owners-dot-github` team has Write access to `.github` only and owns
 all files through `@sima-neat/owners-dot-github` in CODEOWNERS. Team membership
 is managed in GitHub.
 

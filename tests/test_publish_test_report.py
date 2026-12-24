@@ -152,3 +152,75 @@ class TestReports(unittest.TestCase):
         with self.assertRaises(ValueError):
             publisher["publish"](self.directory, self.env, self.put)
         self.assertFalse(self.storage)
+
+    def record(self, **changes):
+        report = json.loads((self.directory / "run.json").read_text())
+        (self.directory / "run.json").write_text(json.dumps({**report, **changes}))
+        self.storage.clear()
+        publisher["publish"](self.directory, self.env, self.put)
+        return self.storage[self.prefix + "summary.json"]
+
+    def test_only_a_clean_exit_counts_as_passed(self):
+        passed = [{"test_id": "map", "outcome": "passed"}]
+        full, partial = {"passed": 1, "total": 1}, {"passed": 1, "total": 2}
+        for tests, summary, meta, status in [
+            (passed, full, {"exitstatus": 0}, "passed"),
+            (passed, full, {"exitstatus": 1}, "failed"),
+            (passed, full, {}, None),
+            (passed, partial, {}, None),
+            ([], {"passed": 0, "total": 0}, {"exitstatus": 0}, None),
+            ([{"test_id": "x", "outcome": ""}], {"passed": 0, "total": 1}, {}, None),
+        ]:
+            with self.subTest(summary=summary, meta=meta):
+                record = json.loads(
+                    self.record(tests=tests, summary=summary, meta=meta)
+                )
+                self.assertEqual(record.get("status"), status)
+
+    def test_many_failures_are_shortened_not_refused(self):
+        tests = [
+            {"test_id": f"suite::test[{i:05}]-" + "é" * 20, "outcome": "failed"}
+            for i in range(3000)
+        ]
+        summary = self.record(tests=tests, summary={"passed": 0, "total": 3000})
+        self.assertLessEqual(len(summary), 65536)
+        self.assertGreater(len(summary), 65000)
+        record = json.loads(summary)
+        self.assertEqual(record["failed"][0], tests[0]["test_id"])
+        self.assertEqual(len(record["failed"]) + record["failed_omitted"], 3000)
+        self.assertEqual((record["status"], record["total"]), ("failed", 3000))
+
+    def test_an_oversized_record_without_failures_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "64 KiB"):
+            self.record(run_id="x" * 70000)
+        self.assertFalse(self.storage)
+
+    def test_errors_name_the_cause_but_not_the_destination(self):
+        class ServiceError(Exception):
+            def __init__(self, code):
+                super().__init__("https://private-bucket.example refused")
+                self.response = {"Error": {"Code": code, "Message": "private-bucket"}}
+
+        explain = publisher["explain"]
+        for error, expected in [
+            (ServiceError("AccessDenied"), "AccessDenied"),
+            (ServiceError("PreconditionFailed"), "already exists"),
+            (ServiceError("private-bucket"), "unknown error"),
+            (publisher["ReportError"]("Report is expired"), "expired"),
+            (ValueError("Invalid endpoint: private-bucket"), "ValueError"),
+            (PermissionError(13, "Permission denied", "/private-bucket"), "denied"),
+            (RuntimeError("private-bucket"), "RuntimeError"),
+        ]:
+            with self.subTest(expected=expected):
+                self.assertIn(expected, explain(error))
+                self.assertNotIn("private-bucket", explain(error))
+
+    def test_content_types(self):
+        for name, expected in [
+            ("a/index.html", "text/html"),
+            ("summary.json", "application/json"),
+            ("style.css", "text/css"),
+            ("page.html.gz", "application/octet-stream"),
+            ("noextension", "application/octet-stream"),
+        ]:
+            self.assertEqual(publisher["content_type"](name), expected)

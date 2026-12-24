@@ -48,6 +48,9 @@ distinct after lowercasing and replacing punctuation with hyphens.
 Under `<prefix>/<owner>/<repo>/<workflow-slug>/<run-number>-<attempt>/`,
 the action uploads assets under `files/` and creates `summary.json` last.
 A failed upload leaves no completion marker. Retry with a new attempt.
+A failed publication fails the step and says why. Set `continue-on-error: true`
+on the step if it must not fail the job. Objects are stored with the content
+type of their file extension.
 The `url` output appends the same repository and run path to
 `report-base-url`, without the S3 prefix.
 
@@ -56,5 +59,9 @@ By default only GitHub and entry file metadata are indexed. Optionally set
 and `metadata-format` to a display label. A matching document must supply
 `generated` (Unix seconds), `run_id` (string), `summary.passed`,
 `summary.total` and a `tests` array with `test_id` and `outcome`.
-Failed and error test IDs are indexed. Set `max-age-days` to reject stale
+Failed and error test IDs are indexed. If they do not all fit in the 64 KiB
+record, it lists the first ones and counts the rest in `failed_omitted`.
+A run is recorded as passed only if `meta.exitstatus` is 0 and it has tests. A
+failure or another exit status is recorded as failed. Anything else, such as an
+interrupted run, gets no result. Set `max-age-days` to reject stale
 structured reports at publish time. It defaults to zero (disabled).

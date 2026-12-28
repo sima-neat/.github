@@ -132,10 +132,10 @@ anything else, such as ROS 2 topics or MAVLink, set `open_link: true`. Then:
   `DEVKIT_HOST` in its interface allowlist.
 - **Use `--network host`** for the container, as above. Otherwise traffic from the DevKit cannot
   reach it.
-- **Speed is limited to 100 Mbit/s.** Traffic above that waits at most 50 ms, then is dropped. Larger UDP
-  messages are split into packets of up to 1,420 bytes and put back together, but if one packet is
-  dropped, the whole message is lost. Compress camera images: raw 640×480 color at 30 frames per
-  second needs about 220 Mbit/s.
+- **Speed is limited to 100 Mbit/s,** unless you raise it, see [Link speed](#link-speed). Traffic
+  above the limit waits at most 50 ms, then is dropped. Larger UDP messages are split into packets
+  of up to 1,420 bytes and put back together, but if one packet is dropped, the whole message is
+  lost. Compress camera images: raw 640×480 color at 30 frames per second needs about 220 Mbit/s.
 
 ```yaml
     with:
@@ -149,6 +149,23 @@ anything else, such as ROS 2 topics or MAVLink, set `open_link: true`. Then:
 
 With `open_link`, code on the GPU machine can reach every service on the DevKit that listens on
 `DEVKIT_HOST` or `0.0.0.0`, and the other way round. Turn it on only when you need it.
+
+## Link speed
+
+Each direction is limited to 100 Mbit/s. To raise the limit, set `speed_mbit`, up to 800:
+
+```yaml
+    with:
+      speed_mbit: 600
+```
+
+- **Ask only for what you need.** All DevKits of an appliance share one 1 Gbit/s connection, so a
+  fast run can slow down the others.
+- **It is a limit, not a promise.** The tunnel uses the DevKit's CPU, so the real speed can be lower,
+  above all while your own command keeps the DevKit busy.
+- **A higher limit does not prevent loss in bursts.** Several camera images sent at once can still
+  lose packets, even when the average is far below the limit. Spread the packets of each image over
+  time, and measure your own traffic.
 
 ## Choosing a container image
 
@@ -270,6 +287,7 @@ Only `devkit_command` and `gpu_command` are required.
 | `artifact_path` | none | Files to save from the GPU machine |
 | `devkit_artifact_path` | none | Files to save from the DevKit |
 | `open_link` | `false` | Let all traffic pass between the two machines, see [Sending other traffic](#sending-other-traffic-open_link) |
+| `speed_mbit` | `100` | Speed limit in each direction, in Mbit/s. At most 800, see [Link speed](#link-speed) |
 | **Time limits** | | |
 | `timeout_minutes` | `30` | For `gpu_command`, including the wait for the policy server. At most 75 |
 | `ready_seconds` | `300` | For the policy server to start. Not used with `open_link` |
@@ -304,7 +322,8 @@ If `gpu_command` fails, only the GPU job is marked as failed. The DevKit job sti
   killed first, a timer on the machine deletes them.
 - **Hidden address:** the GPU machine's address is encrypted before it is sent, and is never
   printed.
-- **Limited speed:** 100 Mbit/s, to protect the lab's internet connection.
+- **Limited speed:** 100 Mbit/s unless the caller sets `speed_mbit`, to protect the lab's internet
+  connection.
 
 ## Where the code is
 

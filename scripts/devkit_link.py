@@ -38,7 +38,7 @@ PORT = 51820
 GPU_ADDRESS = "10.78.0.1"
 DEVKIT_ADDRESS = "10.78.0.2"
 POLICY_PORT = 8765
-BANDWIDTH = "100mbit"  # Protects the lab's uplink.
+SPEED_MBIT = 100  # Protects the lab's uplink, which an appliance's DevKits share. A caller may ask for more.
 STATE = Path("/run/vulcan-devkit-link")
 CLEANUP_UNIT = "vulcan-devkit-link-cleanup"
 LINK_LOST_SECONDS = 240  # WireGuard renews a live connection about every two minutes.
@@ -117,12 +117,13 @@ def instance_address() -> str:
 # --- Tunnel ---------------------------------------------------------------------------
 
 
-def render_config(address: str, private_key: str, peer_key: str, peer_endpoint: str | None = None) -> str:
+def render_config(address: str, private_key: str, peer_key: str, peer_endpoint: str | None = None,
+                  speed_mbit: int = SPEED_MBIT) -> str:
     lines = ["[Interface]", f"Address = {address}/30", f"PrivateKey = {private_key}", "MTU = 1420"]
     if peer_endpoint is None:
         lines.append(f"ListenPort = {PORT}")
     lines += [
-        f"PostUp = tc qdisc replace dev %i root tbf rate {BANDWIDTH} burst 1mb latency 50ms || true",
+        f"PostUp = tc qdisc replace dev %i root tbf rate {speed_mbit}mbit burst 1mb latency 50ms || true",
         "",
         "[Peer]",
         f"PublicKey = {public_key(peer_key)}",
@@ -242,10 +243,11 @@ def prepare(minutes: int) -> str:
     return run("wg", "pubkey", data=private_key + "\n")
 
 
-def start(address: str, peer_key: str, peer_endpoint: str | None = None, open_link: bool = False) -> None:
+def start(address: str, peer_key: str, peer_endpoint: str | None = None, open_link: bool = False,
+          speed_mbit: int = SPEED_MBIT) -> None:
     config = STATE / f"{INTERFACE}.conf"
     config.touch(mode=0o600)
-    config.write_text(render_config(address, (STATE / "private.key").read_text(), peer_key, peer_endpoint))
+    config.write_text(render_config(address, (STATE / "private.key").read_text(), peer_key, peer_endpoint, speed_mbit))
     # Before the tunnel exists, so that it is never open. A failure here ends the job.
     for rule in firewall_rules(address, open_link):
         run("iptables", "--wait", "--insert", *rule)
@@ -259,20 +261,20 @@ def request(minutes: int) -> dict[str, str]:
     return {"public_key": own_key, "encryption_key": run("openssl", "pkey", "-in", str(STATE / "offer.key"), "-pubout") + "\n"}
 
 
-def listen(message: dict[str, str], minutes: int, open_link: bool = False) -> dict[str, str]:
+def listen(message: dict[str, str], minutes: int, open_link: bool = False, speed_mbit: int = SPEED_MBIT) -> dict[str, str]:
     """GPU: start the tunnel for the DevKit in the request, and say where it is."""
     peer_key = public_key(message.get("public_key"))
     address = instance_address()
     own_key = prepare(minutes)
     offer = encrypt(json.dumps({"public_key": own_key, "address": address}), message.get("encryption_key"), STATE)
-    start(GPU_ADDRESS, peer_key, None, open_link)
+    start(GPU_ADDRESS, peer_key, None, open_link, speed_mbit)
     return {"offer": offer}
 
 
-def connect(message: dict[str, str], open_link: bool = False) -> None:
+def connect(message: dict[str, str], open_link: bool = False, speed_mbit: int = SPEED_MBIT) -> None:
     """DevKit: connect to the GPU machine in the offer."""
     offer = json.loads(decrypt(message.get("offer"), STATE / "offer.key"))
-    start(DEVKIT_ADDRESS, public_key(offer.get("public_key")), endpoint(offer.get("address")), open_link)
+    start(DEVKIT_ADDRESS, public_key(offer.get("public_key")), endpoint(offer.get("address")), open_link, speed_mbit)
 
 
 def handshake_age() -> float | None:
@@ -513,6 +515,8 @@ def main() -> int:
     execute.add_argument("--ready-seconds", type=float, default=300)
     for command in (serve, join, execute):
         command.add_argument("--open-link", action="store_true", help="let all traffic between the two machines through")
+    for command in (serve, join):
+        command.add_argument("--speed-mbit", type=int, default=SPEED_MBIT, help="limit what this machine sends, in Mbit/s")
     for command in (wait, execute):
         command.add_argument("--peer-job", required=True)
     commands.add_parser("stop", help="remove the tunnel and its keys")
@@ -521,9 +525,9 @@ def main() -> int:
     if args.command == "request":
         print(json.dumps(request(args.max_minutes)))
     elif args.command == "listen":
-        print(json.dumps(listen(json.loads(args.request.read_text()), args.max_minutes, args.open_link)))
+        print(json.dumps(listen(json.loads(args.request.read_text()), args.max_minutes, args.open_link, args.speed_mbit)))
     elif args.command == "connect":
-        connect(json.loads(args.offer.read_text()), args.open_link)
+        connect(json.loads(args.offer.read_text()), args.open_link, args.speed_mbit)
     elif args.command == "handshake":
         wait_for_handshake(args.timeout)
     elif args.command == "wait":

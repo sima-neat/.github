@@ -33,6 +33,11 @@ on:
         required: false
         default: false
         type: boolean
+      speed_mbit:
+        description: Speed limit in each direction, in Mbit/s, from 1 to 800. The DevKits of an appliance share 1 Gbit/s, so ask only for what you need.
+        required: false
+        default: 100
+        type: number
       name:
         description: Short name. Give each call in one workflow run its own.
         required: false
@@ -111,6 +116,7 @@ jobs:
       cleanup_minutes: ${{ steps.resolve.outputs.cleanup_minutes }}
       devkit_minutes: ${{ steps.resolve.outputs.devkit_minutes }}
       prepare_seconds: ${{ steps.resolve.outputs.prepare_seconds }}
+      speed_mbit: ${{ steps.resolve.outputs.speed_mbit }}
     steps:
       - id: resolve
         env:
@@ -120,6 +126,7 @@ jobs:
           DEVKIT_LABELS: ${{ inputs.devkit_labels }}
           TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
           SETUP_MINUTES: ${{ inputs.setup_minutes }}
+          SPEED_MBIT: ${{ inputs.speed_mbit }}
         run: |
           python3 - <<'PY'
           import json
@@ -143,7 +150,7 @@ jobs:
               raise SystemExit("devkit_labels must be a JSON array of runner labels")
 
 
-          def whole_minutes(name, most):
+          def whole_number(name, most):
               try:
                   value = float(os.environ[name.upper()])
               except ValueError:
@@ -153,7 +160,7 @@ jobs:
               return int(value)
 
 
-          minutes, setup = whole_minutes("timeout_minutes", 75), whole_minutes("setup_minutes", 60)
+          minutes, setup = whole_number("timeout_minutes", 75), whole_number("setup_minutes", 60)
           outputs = {
               # On-Demand, because losing a Spot machine would waste the DevKit's time too.
               "gpu": json.dumps(["self-hosted", "linux", "amd64", f"vulcan-{environment}", "gpu", capacity, "runner-market-on-demand"]),
@@ -163,6 +170,8 @@ jobs:
               "devkit_minutes": str(setup + 110),
               # The DevKit may be busy for 15 minutes before it starts.
               "prepare_seconds": str(setup * 60 + 900),
+              # At most 800, so that one run leaves some of the 1 Gbit/s to the other DevKits.
+              "speed_mbit": str(whole_number("speed_mbit", 800)),
           }
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.writelines(f"{key}={value}\n" for key, value in outputs.items())
@@ -216,12 +225,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           OPEN_LINK: ${{ inputs.open_link }}
+          SPEED_MBIT: ${{ needs.resolve.outputs.speed_mbit }}
         run: |
           python3 .vulcan-devkit-link/scripts/devkit_link.py wait --artifact "${OFFER}" --peer-job "${PEER_JOB}" \
             >"${RUNNER_TEMP}/devkit-link/offer.json"
           open=()
           if [[ "${OPEN_LINK}" == true ]]; then open=(--open-link); fi
-          sudo -n python3 .vulcan-devkit-link/scripts/devkit_link.py connect "${RUNNER_TEMP}/devkit-link/offer.json" "${open[@]}"
+          sudo -n python3 .vulcan-devkit-link/scripts/devkit_link.py connect "${RUNNER_TEMP}/devkit-link/offer.json" \
+            --speed-mbit "${SPEED_MBIT}" "${open[@]}"
       - name: Run the DevKit command
         env:
           GH_TOKEN: ${{ github.token }} # Not passed on to the command.
@@ -303,6 +314,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           OPEN_LINK: ${{ inputs.open_link }}
+          SPEED_MBIT: ${{ needs.resolve.outputs.speed_mbit }}
         run: |
           install -d -m 0700 "${RUNNER_TEMP}/devkit-link"
           python3 .vulcan-devkit-link/scripts/devkit_link.py wait --artifact "${REQUEST}" --peer-job "${PEER_JOB}" \
@@ -311,7 +323,7 @@ jobs:
           if [[ "${OPEN_LINK}" == true ]]; then open=(--open-link); fi
           # shellcheck disable=SC2024  # The runner user owns this file.
           sudo -n python3 .vulcan-devkit-link/scripts/devkit_link.py listen "${RUNNER_TEMP}/devkit-link/request.json" \
-            --max-minutes "${CLEANUP_MINUTES}" "${open[@]}" >"${RUNNER_TEMP}/devkit-link/offer.json"
+            --max-minutes "${CLEANUP_MINUTES}" --speed-mbit "${SPEED_MBIT}" "${open[@]}" >"${RUNNER_TEMP}/devkit-link/offer.json"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.OFFER }}

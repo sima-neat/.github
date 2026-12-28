@@ -127,10 +127,10 @@ def test_messages_connect_both_sides_and_do_not_show_the_address(monkeypatch, tm
     monkeypatch.setattr(link, "STATE", tmp_path / "devkit")
     request = link.request(60)
     monkeypatch.setattr(link, "STATE", tmp_path / "gpu")
-    offer = link.listen(request, 60, open_link)
+    offer = link.listen(request, 60, open_link, 600)
     monkeypatch.setattr(link, "STATE", tmp_path / "devkit")
-    link.connect(offer, open_link)
-    assert started == [(link.GPU_ADDRESS, KEY, None, open_link), (link.DEVKIT_ADDRESS, KEY, "8.8.8.8:51820", open_link)]
+    link.connect(offer, open_link, 600)
+    assert started == [(link.GPU_ADDRESS, KEY, None, open_link, 600), (link.DEVKIT_ADDRESS, KEY, "8.8.8.8:51820", open_link, 600)]
     assert set(offer) == {"offer"} and "8.8.8.8" not in json.dumps(offer)
     assert "private" not in json.dumps([request, offer]).lower().replace("begin public", "")
 
@@ -143,6 +143,24 @@ def test_only_the_gpu_side_listens_and_each_side_allows_one_address():
     devkit = link.render_config(link.DEVKIT_ADDRESS, "private", KEY, "8.8.8.8:51820")
     assert "ListenPort = 51820" in gpu and "Endpoint" not in gpu and "AllowedIPs = 10.78.0.2/32" in gpu
     assert "ListenPort" not in devkit and "Endpoint = 8.8.8.8:51820" in devkit and "AllowedIPs = 10.78.0.1/32" in devkit
+
+
+@pytest.mark.parametrize("arguments,rate", [([], "100mbit"), (["--speed-mbit", "600"], "600mbit")])
+@pytest.mark.parametrize("command", ["listen", "connect"])
+def test_each_side_limits_its_speed_to_what_the_caller_asked_for(monkeypatch, tmp_path, command, arguments, rate):
+    message = tmp_path / "message.json"
+    message.write_text(json.dumps({"public_key": KEY, "offer": ""}))
+    monkeypatch.setattr(link, "STATE", tmp_path)
+    (tmp_path / "private.key").write_text("private")
+    monkeypatch.setattr(link, "run", lambda *_, **__: "")
+    monkeypatch.setattr(link, "prepare", lambda _: KEY)
+    monkeypatch.setattr(link, "instance_address", lambda: "8.8.8.8")
+    monkeypatch.setattr(link, "encrypt", lambda *_: "")
+    monkeypatch.setattr(link, "decrypt", lambda *_: json.dumps({"public_key": KEY, "address": "8.8.8.8"}))
+    minutes = ["--max-minutes", "60"] if command == "listen" else []
+    monkeypatch.setattr(sys, "argv", ["devkit_link.py", command, str(message), *minutes, *arguments])
+    assert link.main() == 0
+    assert f" tbf rate {rate} burst " in (tmp_path / "vlink0.conf").read_text()
 
 
 def test_tunnel_lets_in_only_policy_traffic():
@@ -400,7 +418,7 @@ def resolve(tmp_path, **changes):
     output = tmp_path / "output"
     output.unlink(missing_ok=True)
     values = {"NAME": "link", "VULCAN_ENV": "staging", "CAPACITY": "moderate",
-              "DEVKIT_LABELS": '["modalix-som-16gig"]', "TIMEOUT_MINUTES": "30", "SETUP_MINUTES": "20", **changes}
+              "DEVKIT_LABELS": '["modalix-som-16gig"]', "TIMEOUT_MINUTES": "30", "SETUP_MINUTES": "20", "SPEED_MBIT": "100", **changes}
     result = subprocess.run([sys.executable, "-c", script], env={**os.environ, **values, "GITHUB_OUTPUT": str(output)},
                             capture_output=True, text=True, check=False)
     outputs = dict(line.split("=", 1) for line in output.read_text().splitlines()) if output.exists() else {}
@@ -426,6 +444,7 @@ def test_labels_select_both_machines_in_the_same_environment(tmp_path, environme
     {"VULCAN_ENV": "dev"}, {"NAME": "Not valid"}, {"NAME": ""}, {"CAPACITY": "a b"}, {"DEVKIT_LABELS": "modalix"},
     {"DEVKIT_LABELS": '["a b"]'}, {"DEVKIT_LABELS": '{"a": 1}'}, {"TIMEOUT_MINUTES": "0"}, {"TIMEOUT_MINUTES": "76"},
     {"TIMEOUT_MINUTES": "nan"}, {"TIMEOUT_MINUTES": "2.5"}, {"SETUP_MINUTES": "0"}, {"SETUP_MINUTES": "61"},
+    {"SPEED_MBIT": "0"}, {"SPEED_MBIT": "801"}, {"SPEED_MBIT": "99.5"}, {"SPEED_MBIT": "fast"},
 ])
 def test_bad_inputs_fail_before_a_machine_is_requested(tmp_path, changes):
     result, outputs = resolve(tmp_path, **changes)
@@ -514,3 +533,21 @@ def test_the_open_link_flag_is_passed_only_when_on(tmp_path, value, expected):
     result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], env={"OPEN_LINK": value, "PATH": os.environ["PATH"]},
                             capture_output=True, text=True, check=True)
     assert [line for line in result.stdout.splitlines() if line] == expected
+
+
+@pytest.mark.parametrize("value,expected", [("100", "100"), ("600", "600"), ("6e2", "600"), ("800", "800")])
+def test_the_speed_is_a_whole_number_of_mbit(tmp_path, value, expected):
+    result, outputs = resolve(tmp_path, SPEED_MBIT=value)
+    assert result.returncode == 0 and outputs["speed_mbit"] == expected
+
+
+def test_both_sides_get_the_checked_speed():
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    setting = dict(workflow[True]["workflow_call"]["inputs"]["speed_mbit"])
+    assert setting.pop("description") and setting == {"required": False, "default": link.SPEED_MBIT, "type": "number"}
+    steps = {step.get("name"): step for job in ("devkit", "gpu") for step in workflow["jobs"][job]["steps"]}
+    for name, command in (("Connect to the GPU machine", "connect"), ("Start the tunnel", "listen")):
+        step = steps[name]
+        assert step["env"]["SPEED_MBIT"] == "${{ needs.resolve.outputs.speed_mbit }}"
+        (line,) = [line for line in step["run"].replace("\\\n", " ").splitlines() if f"devkit_link.py {command}" in line]
+        assert '--speed-mbit "${SPEED_MBIT}"' in line, name

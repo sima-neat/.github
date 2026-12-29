@@ -29,6 +29,11 @@ def fail(code):
 if os.environ.get("REFUSE"):
     fail("AccessDenied")
 if args[1] == "put-object":
+    # The bucket policy refuses a write without KMS encryption.
+    if "--server-side-encryption" not in args or option("--server-side-encryption") != "aws:kms":
+        fail("AccessDenied")
+    if option("--ssekms-key-id") != "alias/" + option("--bucket"):
+        fail("AccessDenied")
     add_only = "--if-none-match" in args
     if not add_only and path.name not in ("latest.tag", "manifest.json"):
         fail("AccessDenied")

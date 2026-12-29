@@ -1,0 +1,173 @@
+name: Vulcan Publish Private Build
+
+# Adds a build to a private Vulcan folder, which is not on the public download site.
+# vulcan-publish-artifacts.yml is for the public folders.
+
+on:
+  workflow_call:
+    inputs:
+      folder:
+        description: Private folder in the bucket, such as products/widget.
+        required: true
+        type: string
+      role_to_assume:
+        description: ARN of the AWS role that adds builds to this folder.
+        required: true
+        type: string
+      artifact_pattern:
+        description: Name or pattern of the GitHub artifacts of this run that hold the build.
+        required: true
+        type: string
+      files:
+        description: Pattern of the files to publish. Files in subfolders are not included.
+        required: false
+        default: "*"
+        type: string
+      file_count:
+        description: Exact number of files the pattern must match. 0 accepts any number except none.
+        required: false
+        default: 0
+        type: number
+      bucket:
+        description: Vulcan artifact bucket.
+        required: false
+        default: sima-neat-artifacts-production
+        type: string
+      aws_region:
+        description: AWS region of the bucket.
+        required: false
+        default: us-west-2
+        type: string
+    outputs:
+      path:
+        description: S3 path of the published build.
+        value: ${{ jobs.publish.outputs.path }}
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  # No GitHub environment: with one, AWS would no longer see the branch or tag that the role checks.
+  publish:
+    name: Publish private build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      path: ${{ steps.publish.outputs.path }}
+    steps:
+      - name: Download the build
+        uses: actions/download-artifact@v7
+        with:
+          pattern: ${{ inputs.artifact_pattern }}
+          path: build
+          merge-multiple: true
+
+      - name: Get AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ inputs.role_to_assume }}
+          aws-region: ${{ inputs.aws_region }}
+          role-session-name: vulcan-private-${{ github.run_id }}
+
+      - name: Publish the build
+        id: publish
+        env:
+          BUCKET: ${{ inputs.bucket }}
+          FOLDER: ${{ inputs.folder }}
+          FILES: ${{ inputs.files }}
+          FILE_COUNT: ${{ inputs.file_count }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          import tempfile
+          from pathlib import Path
+          from urllib.parse import quote
+
+          BUCKET = os.environ["BUCKET"]
+
+          def s3(operation, key, *args):
+              """Return "" or the error's name."""
+              done = subprocess.run(["aws", "s3api", operation, "--bucket", BUCKET, "--key", key, *args],
+                                    capture_output=True, text=True)
+              error = re.search(r"An error occurred \((\w+)\)", done.stderr)
+              return "" if not done.returncode else error[1] if error else done.stderr.strip() or "failed"
+
+          def write(key, path, *args):
+              error = s3("put-object", key, "--body", str(path), *args)
+              if error and not (args and error == "PreconditionFailed"):
+                  sys.exit(f"Could not write {key}: {error}")
+              return not error
+
+          def write_text(key, text, work):
+              (work / "body").write_text(text)
+              write(key, work / "body")
+
+          def is_older(commit, latest):
+              """True if the latest published build already contains this commit."""
+              done = subprocess.run(["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/compare/{latest}...{commit}",
+                                     "-q", ".status"], capture_output=True, text=True)
+              # A rewritten branch may no longer have the old commit.
+              return done.returncode == 0 and done.stdout.strip() == "behind"
+
+          folder = os.environ["FOLDER"]
+          if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*", folder):
+              sys.exit(f"Not a valid folder: {folder!r}")
+          if not os.environ["GITHUB_REF"].startswith(("refs/heads/", "refs/tags/")):
+              sys.exit("Only a branch or a tag can publish a build, not a pull request.")
+
+          files = sorted(path for path in Path("build").glob(os.environ["FILES"]) if path.is_file())
+          expected = int(os.environ["FILE_COUNT"])
+          if not files or expected and len(files) != expected:
+              sys.exit(f"Expected {expected or 'at least 1'} file(s) matching {os.environ['FILES']!r}, "
+                       f"found {[path.name for path in files]}")
+          if any(path.name == "manifest.json" for path in files):
+              sys.exit("manifest.json is written by this workflow, so a build cannot contain one.")
+
+          commit, ref = os.environ["GITHUB_SHA"], os.environ["GITHUB_REF_NAME"]
+          parent, short = f"{folder}/{quote(ref, safe='')}", commit[:12]
+          target = f"{parent}/{short}"
+
+          with tempfile.TemporaryDirectory() as temp:
+              work, artifacts = Path(temp), []
+              for path in files:
+                  key = f"{target}/{path.name}"
+                  if not write(key, path, "--if-none-match", "*"):
+                      # Already published, which stays. The manifest must describe that file.
+                      path = work / "published"
+                      error = s3("get-object", key, str(path))
+                      if error:
+                          sys.exit(f"Could not read {key}: {error}")
+                      print(f"::warning::{key} is already published and stays. Add a commit to publish another build.")
+                  with path.open("rb") as content:
+                      sha256 = hashlib.file_digest(content, "sha256").hexdigest()
+                  artifacts.append({"path": key.rsplit("/", 1)[1], "s3_key": key,
+                                    "size": path.stat().st_size, "sha256": sha256})
+              manifest = {"repository": os.environ["GITHUB_REPOSITORY"], "branch": ref, "commit": commit,
+                          "commit_folder": short, "run_id": os.environ["GITHUB_RUN_ID"], "artifacts": artifacts}
+              write_text(f"{target}/manifest.json", json.dumps(manifest, indent=2) + "\n", work)
+
+              # The role cannot list the bucket, so S3 answers AccessDenied for a missing file.
+              error = s3("get-object", f"{parent}/latest.tag", str(work / "latest"))
+              if error not in ("", "NoSuchKey", "AccessDenied"):
+                  sys.exit(f"Could not read {parent}/latest.tag: {error}")
+              latest = "" if error else (work / "latest").read_text().strip()
+              newest = latest in ("", short) or not is_older(commit, latest)
+              if newest:
+                  write_text(f"{parent}/latest.tag", short + "\n", work)
+
+          note = f"the latest of `{ref}`" if newest else f"older than the latest, `{latest}`"
+          rows = "\n".join(f"| `{item['path']}` | `{item['sha256']}` |" for item in artifacts)
+          report = f"### Published to Vulcan\n\n`s3://{BUCKET}/{target}/`, {note}.\n\n| File | SHA-256 |\n| --- | --- |\n{rows}\n"
+          print(report)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(report)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"path=s3://{BUCKET}/{target}/\n")
+          PY

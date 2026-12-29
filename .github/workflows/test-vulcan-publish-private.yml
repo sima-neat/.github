@@ -1,0 +1,22 @@
+name: Test Vulcan private publication
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - .github/workflows/vulcan-publish-private.yml
+      - .github/workflows/test-vulcan-publish-private.yml
+      - tests/test_vulcan_publish_private.py
+  pull_request:
+    paths: *paths
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pytest PyYAML
+      - run: python -m pytest -q tests/test_vulcan_publish_private.py

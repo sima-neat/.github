@@ -399,6 +399,41 @@ GitHub branches each time artifacts are published. It is stored at:
 s3://<bucket>/<repo>/branches.json
 ```
 
+## Publish Private Builds
+
+Use `vulcan-publish-private.yml` for builds that must not be on the public download site. It adds
+the files to a private folder of the bucket and moves the branch's `latest.tag`, in one job:
+
+```text
+s3://<bucket>/<folder>/<branch or tag>/<first 12 characters of the commit>/<files>
+s3://<bucket>/<folder>/<branch or tag>/<first 12 characters of the commit>/manifest.json
+s3://<bucket>/<folder>/<branch or tag>/latest.tag
+```
+
+```yaml
+jobs:
+  publish:
+    needs: build
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      id-token: write
+    uses: sima-neat/.github/.github/workflows/vulcan-publish-private.yml@main
+    with:
+      folder: products/widget
+      role_to_assume: arn:aws:iam::<account>:role/<role>
+      artifact_pattern: widget-package
+      files: "*.deb"
+      file_count: 1
+```
+
+- **Set up first:** the folder, and a role that accepts the repository's branches or tags, in Vulcan.
+- **Added once:** a published file is never replaced. A repeated run keeps it, and `manifest.json`
+  describes it.
+- **Latest:** an older commit that finishes late does not become the latest.
+- **Not for pull requests:** the job fails for them.
+- **GitHub artifacts** stay until they expire.
+
 ## Update Latest Artifacts
 
 Use `vulcan-update-latest-artifacts.yml` when a repository wants to promote a

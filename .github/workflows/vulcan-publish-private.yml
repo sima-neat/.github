@@ -100,7 +100,9 @@ jobs:
               return "" if not done.returncode else error[1] if error else done.stderr.strip() or "failed"
 
           def write(key, path, *args):
-              error = s3("put-object", key, "--body", str(path), *args)
+              # The bucket refuses a write that does not ask for KMS encryption. The key has the bucket's name.
+              error = s3("put-object", key, "--body", str(path), "--server-side-encryption", "aws:kms",
+                         "--ssekms-key-id", f"alias/{BUCKET}", *args)
               if error and not (args and error == "PreconditionFailed"):
                   sys.exit(f"Could not write {key}: {error}")
               return not error
